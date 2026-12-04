@@ -8,13 +8,17 @@ import { useAddAccountFlow } from "./useAddAccountFlow";
 import { WindowProxyPanel } from "./WindowProxyPanel";
 import styles from "./AddAccount.module.css";
 
-const STEPS = ["关联浏览器窗口", "添加账号"] as const;
-
-/** 06 · 分步添加账号：关联窗口 → 确认 → 等待登录 / 打开失败 */
+/** 06 · 分步添加账号：关联窗口 → 确认（含运行时配置） → 等待登录 / 打开失败 */
 export function AddAccountPage() {
   const navigate = useNavigate();
   const flow = useAddAccountFlow();
-  const { phase } = flow;
+  const { phase, isEditing } = flow;
+
+  const steps = ["关联浏览器窗口", isEditing ? "配置运行时" : "添加账号"] as const;
+  const pageTitle = isEditing ? "关联窗口与运行时" : "添加账号";
+  const pageSubtitle = isEditing
+    ? `为「${flow.accountName || "当前账号"}」绑定独立浏览器窗口与代理，并调整 Claude 运行时。`
+    : "先关联浏览器窗口，再配置运行时并登录本人的 Claude 账号。";
 
   const footer =
     phase === "window"
@@ -35,14 +39,14 @@ export function AddAccountPage() {
       : phase === "confirm"
         ? {
             divider: true,
-            note: "添加后将自动打开关联浏览器，前往 Claude 登录。",
+            note: "保存后将自动打开关联浏览器，前往 Claude 登录。",
             actions: (
               <>
                 <Button className={styles.w112} disabled={flow.submitting} onClick={() => flow.editWindow()}>
                   上一步
                 </Button>
-                <Button variant="primary" className={styles.w152} loading={flow.submitting} onClick={() => void flow.submit()}>
-                  添加账号
+                <Button variant="primary" className={styles.w160} loading={flow.submitting} onClick={() => void flow.submit()}>
+                  {isEditing ? "保存并打开浏览器" : "添加账号"}
                 </Button>
               </>
             ),
@@ -53,12 +57,12 @@ export function AddAccountPage() {
 
   return (
     <Page
-      crumbs={[{ label: "个人工作区", to: "/workspace" }, { label: "账号管理", to: "/accounts" }, { label: "添加账号" }]}
-      title="添加账号"
-      subtitle="先关联浏览器窗口，再登录本人的 Claude 账号。"
+      crumbs={[{ label: "个人工作区", to: "/workspace" }, { label: "账号管理", to: "/accounts" }, { label: pageTitle }]}
+      title={pageTitle}
+      subtitle={pageSubtitle}
       footer={footer}
     >
-      <Stepper steps={STEPS} current={phase === "window" ? 0 : 1} className={styles.stepper} />
+      <Stepper steps={steps} current={phase === "window" ? 0 : 1} className={styles.stepper} />
 
       <div key={phase} className={styles.stage}>
         {phase === "window" && (

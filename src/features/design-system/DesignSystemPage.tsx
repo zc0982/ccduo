@@ -8,6 +8,7 @@ import {
   Card,
   CardHeader,
   DescriptionList,
+  Dialog,
   Divider,
   FormRow,
   InlineNote,
@@ -16,6 +17,7 @@ import {
   Stepper,
   TextInput,
   Toggle,
+  Tooltip,
 } from "@/components/ui";
 import styles from "./DesignSystemPage.module.css";
 
@@ -44,13 +46,14 @@ export function DesignSystemPage() {
   const [toggle, setToggle] = useState(true);
   const [mode, setMode] = useState<"system" | "custom" | "pool">("system");
   const [match, setMatch] = useState<"ip" | "custom">("ip");
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
     <Page
       crumbs={[{ label: "CCDuo" }, { label: "品牌与界面组件" }]}
       title="品牌与界面组件"
       subtitle="按钮承载主要动作，状态同时使用文字与颜色。"
-      footer={{ note: "1440 × 900  ·  232 px 侧栏  ·  36 px 内容边距  ·  12 px 卡片圆角" }}
+      footer={{ note: "1440 × 900  ·  180 px 侧栏  ·  36 px 内容边距  ·  12 px 卡片圆角" }}
     >
       <div className={styles.grid}>
         <Card className={styles.brand}>
@@ -184,6 +187,39 @@ export function DesignSystemPage() {
               { label: "连接检测", value: "尚未检测", muted: true },
             ]}
           />
+          <div className={styles.row}>
+            <Dialog
+              open={dialogOpen}
+              onOpenChange={setDialogOpen}
+              trigger={
+                <Button size="sm" variant="secondary">
+                  打开确认弹窗
+                </Button>
+              }
+              title="切换账号并校验环境"
+              description="基于 Base UI Dialog 原语：支持 Esc 关闭、焦点锁定与背景遮罩。"
+              footer={
+                <>
+                  <Button size="sm" onClick={() => setDialogOpen(false)}>
+                    取消
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={() => setDialogOpen(false)}>
+                    确认操作
+                  </Button>
+                </>
+              }
+            >
+              <InlineNote icon={<ShieldCheck size={18} strokeWidth={1.6} />}>
+                每个账号的浏览器 Profile 与 CLAUDE_CONFIG_DIR 均独立隔离，工作区资产保持共享。
+              </InlineNote>
+            </Dialog>
+
+            <Tooltip content="支持键盘 Esc 与焦点回退" shortcut="Esc" side="top">
+              <Button size="sm" variant="ghost">
+                悬停查看 Tooltip
+              </Button>
+            </Tooltip>
+          </div>
           <InlineNote icon={<ShieldCheck size={20} strokeWidth={1.6} />} className={styles.note}>
             身份与工作区分开管理。
           </InlineNote>
@@ -205,7 +241,7 @@ export function DesignSystemPage() {
         </Card>
 
         <Card className={styles.full}>
-          <CardHeader title="字体" description="中文 PingFang SC · 品牌 Space Grotesk · 拉丁辅助 Inter · 数据 Menlo" />
+          <CardHeader title="字体" description="界面与系统字体沿用 T3 Code 默认栈（-apple-system / Inter / Segoe UI）· 等宽 ui-monospace / SF Mono / Consolas · 品牌 Space Grotesk" />
           <dl className={styles.types}>
             {TYPE_SCALE.map((t) => (
               <div key={t.token}>

@@ -16,10 +16,10 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  font-size: var(--text-body);
+  font-size: var(--text-small);
   line-height: 1;
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
@@ -29,7 +29,6 @@
 }
 
 .label {
-  width: 188px;
   font-size: var(--text-label);
   line-height: var(--leading-label);
   font-weight: var(--weight-medium);
@@ -37,10 +36,10 @@
 }
 
 .connector {
-  width: 108px;
+  width: 64px;
   height: 1px;
-  margin-right: var(--space-6);
-  background: var(--color-border);
+  margin: 0 var(--space-4);
+  background: var(--color-border-strong);
 }
 
 .step:last-child .label {

@@ -1,7 +1,7 @@
 .shell {
   display: flex;
   height: 100%;
-  min-width: 1080px;
+  min-width: 960px;
   background: var(--color-canvas);
 }
 

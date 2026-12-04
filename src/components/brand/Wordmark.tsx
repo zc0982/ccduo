@@ -1,8 +1,23 @@
 import { DuoCards } from "./DuoCards";
 import styles from "./Wordmark.module.css";
 
-/** 侧栏品牌区：标志 + CCDuo 字标 + 副标题。 */
-export function Wordmark({ tagline = "Claude Code Companion" }: { tagline?: string }) {
+/** 侧栏品牌区：标准竖排（含副标题）或顶栏紧凑文字标识（CC Duo）。 */
+export function Wordmark({
+  tagline = "Claude Code Companion",
+  compact = false,
+}: {
+  tagline?: string;
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <span className={styles.compact}>
+        <span className={styles.compactPrimary}>CC</span>
+        <span className={styles.compactSecondary}>Duo</span>
+      </span>
+    );
+  }
+
   return (
     <div className={styles.wordmark}>
       <div className={styles.lockup}>

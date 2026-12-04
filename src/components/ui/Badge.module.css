@@ -1,36 +1,42 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  line-height: 1;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .badge > svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 .accent {
   background: var(--color-accent-soft);
+  border-color: rgba(242, 165, 65, 0.22);
   color: var(--color-accent);
 }
 
 .success {
   background: var(--color-success-soft);
+  border-color: rgba(79, 209, 165, 0.22);
   color: var(--color-success);
 }
 
 .neutral {
   background: var(--color-neutral-soft);
+  border-color: var(--color-border);
   color: var(--color-text-muted);
 }
 
 .danger {
   background: var(--color-danger-soft);
+  border-color: rgba(240, 138, 110, 0.22);
   color: var(--color-danger);
 }

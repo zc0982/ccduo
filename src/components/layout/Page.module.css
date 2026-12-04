@@ -10,8 +10,55 @@
   justify-content: space-between;
   flex: none;
   height: var(--topbar-height);
-  padding: 0 var(--content-gutter);
+  padding: 0 max(var(--content-gutter), calc((100% - 1360px) / 2 + var(--content-gutter)));
   border-bottom: 1px solid var(--color-border);
+  transition: padding-left 200ms var(--ease-out);
+}
+
+.topbarMacInset {
+  padding-left: max(82px, calc((100% - 1360px) / 2 + var(--content-gutter)));
+}
+
+.topbarLeft {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.expandBtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: transparent;
+  color: var(--color-text-muted);
+  -webkit-app-region: no-drag;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.expandBtn:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text);
+}
+
+.topbarSep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 12px 0 8px;
+  background: var(--color-border-strong);
+}
+
+.dragSpacer {
+  flex: 1;
+  min-width: 16px;
+  height: 100%;
 }
 
 .crumbs {
@@ -36,16 +83,37 @@ a.crumb:hover {
 }
 
 .sep {
-  margin: 0 11px 0 29px;
+  margin: 0 8px;
   color: var(--color-text-muted);
+  opacity: 0.5;
 }
 
 .env {
-  padding: 5px 12px;
-  margin-right: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
   color: var(--color-text-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-micro);
+  line-height: 1;
+}
+
+.envDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.envLocal {
+  background: var(--color-success);
+}
+
+.envPreview {
+  background: var(--color-accent);
 }
 
 .scroll {
@@ -57,10 +125,24 @@ a.crumb:hover {
 .page {
   display: flex;
   flex-direction: column;
+  width: 100%;
   min-height: 100%;
-  max-width: 1600px;
-  padding: 32px var(--content-gutter) 0;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 24px var(--content-gutter) 0;
   animation: page-in var(--duration-slow) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar {
+    transition: none;
+  }
+}
+
+@media (max-width: 1240px) {
+  .frame {
+    --content-gutter: 24px;
+  }
 }
 
 @keyframes page-in {
@@ -72,7 +154,7 @@ a.crumb:hover {
 
 .header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-6);
 }
@@ -80,7 +162,7 @@ a.crumb:hover {
 .headings {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -88,6 +170,7 @@ a.crumb:hover {
   font-size: var(--text-display);
   line-height: var(--leading-display);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
   color: var(--color-text);
 }
 
@@ -101,7 +184,6 @@ a.crumb:hover {
   display: flex;
   gap: var(--space-3);
   flex: none;
-  padding-top: 4px;
 }
 
 .body {
@@ -116,14 +198,14 @@ a.crumb:hover {
   justify-content: space-between;
   gap: var(--space-6);
   flex: none;
-  min-height: 60px;
-  padding-bottom: 4px;
+  min-height: 52px;
+  padding: 12px 0 16px;
 }
 
 .footerDivider {
-  min-height: 76px;
-  margin-top: 17px;
-  padding: 16px 0 20px;
+  min-height: 64px;
+  margin-top: 12px;
+  padding: 12px 0 16px;
   border-top: 1px solid var(--color-border);
 }
 

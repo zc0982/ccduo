@@ -1,5 +1,6 @@
 import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
+import { TooltipProvider } from "@/components/ui";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { AddAccountPage } from "@/features/add-account/AddAccountPage";
 import { ComingSoonPage } from "@/features/ComingSoonPage";
@@ -29,7 +30,9 @@ const router = createHashRouter([
 export function App() {
   return (
     <AppDataProvider>
-      <RouterProvider router={router} future={{ v7_startTransition: true }} />
+      <TooltipProvider>
+        <RouterProvider router={router} future={{ v7_startTransition: true }} />
+      </TooltipProvider>
     </AppDataProvider>
   );
 }

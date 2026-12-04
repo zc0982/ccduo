@@ -1,4 +1,4 @@
-import { cx } from "@/lib/cx";
+import { Switch } from "@base-ui/react/switch";
 import styles from "./Toggle.module.css";
 
 export interface ToggleProps {
@@ -11,17 +11,15 @@ export interface ToggleProps {
 
 export function Toggle({ checked, onChange, disabled, id, ...aria }: ToggleProps) {
   return (
-    <button
+    <Switch.Root
       id={id}
-      type="button"
-      role="switch"
-      aria-checked={checked}
+      checked={checked}
       disabled={disabled}
-      className={cx(styles.track, checked && styles.on)}
-      onClick={() => onChange(!checked)}
+      onCheckedChange={(next) => onChange(next)}
+      className={styles.track}
       {...aria}
     >
-      <span className={styles.thumb} />
-    </button>
+      <Switch.Thumb className={styles.thumb} />
+    </Switch.Root>
   );
 }

@@ -1,7 +1,11 @@
 import { Fragment, type ReactNode } from "react";
+import { PanelLeftOpen } from "lucide-react";
 import { Link } from "react-router-dom";
+import { Tooltip } from "@/components/ui";
 import { isTauri } from "@/lib/api";
 import { cx } from "@/lib/cx";
+import { hostOs } from "@/lib/defaults";
+import { sidebarShortcutLabel, useSidebar } from "./SidebarContext";
 import styles from "./Page.module.css";
 
 export interface Crumb {
@@ -22,35 +26,63 @@ export interface PageProps {
 
 /** Page frame: top bar with breadcrumbs, page header, scrollable body and footer bar. */
 export function Page({ crumbs, title, subtitle, actions, footer, children, className }: PageProps) {
+  const { open, toggleSidebar } = useSidebar();
+  const needsMacTrafficInset = !open && isTauri && hostOs() === "macos";
+  const shortcut = sidebarShortcutLabel();
+
   return (
     <div className={styles.frame}>
-      <header className={styles.topbar} data-tauri-drag-region>
-        <nav aria-label="面包屑" className={styles.crumbs}>
-          {crumbs.map((crumb, index) => {
-            const last = index === crumbs.length - 1;
-            return (
-              <Fragment key={crumb.label}>
-                {index > 0 && (
-                  <span className={styles.sep} aria-hidden>
-                    /
-                  </span>
-                )}
-                {crumb.to && !last ? (
-                  <Link to={crumb.to} className={styles.crumb}>
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span className={cx(styles.crumb, last && styles.current)} aria-current={last ? "page" : undefined}>
-                    {crumb.label}
-                  </span>
-                )}
-              </Fragment>
-            );
-          })}
-        </nav>
-        <span className={styles.env} title={isTauri ? "CCDuo 桌面端" : "浏览器预览（演示数据）"}>
-          {isTauri ? "本机环境" : "预览环境"}
-        </span>
+      <header className={cx(styles.topbar, needsMacTrafficInset && styles.topbarMacInset)}>
+        <div className={styles.topbarLeft}>
+          {!open && (
+            <>
+              <Tooltip content="展开侧边栏" shortcut={shortcut} side="bottom">
+                <button
+                  type="button"
+                  data-sidebar-trigger="topbar"
+                  className={styles.expandBtn}
+                  onClick={toggleSidebar}
+                  aria-label="展开侧边栏"
+                >
+                  <PanelLeftOpen size={16} strokeWidth={1.7} aria-hidden />
+                </button>
+              </Tooltip>
+              <span className={styles.topbarSep} aria-hidden />
+            </>
+          )}
+          <nav aria-label="面包屑" className={styles.crumbs}>
+            {crumbs.map((crumb, index) => {
+              const last = index === crumbs.length - 1;
+              return (
+                <Fragment key={crumb.label}>
+                  {index > 0 && (
+                    <span className={styles.sep} aria-hidden>
+                      /
+                    </span>
+                  )}
+                  {crumb.to && !last ? (
+                    <Link to={crumb.to} className={styles.crumb}>
+                      {crumb.label}
+                    </Link>
+                  ) : (
+                    <span className={cx(styles.crumb, last && styles.current)} aria-current={last ? "page" : undefined}>
+                      {crumb.label}
+                    </span>
+                  )}
+                </Fragment>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className={styles.dragSpacer} data-tauri-drag-region />
+
+        <Tooltip content={isTauri ? "CCDuo 桌面端（本机数据）" : "浏览器预览（内置演示数据）"} side="bottom">
+          <span className={styles.env}>
+            <span className={cx(styles.envDot, isTauri ? styles.envLocal : styles.envPreview)} aria-hidden />
+            {isTauri ? "本机环境" : "预览环境"}
+          </span>
+        </Tooltip>
       </header>
 
       <div className={styles.scroll}>

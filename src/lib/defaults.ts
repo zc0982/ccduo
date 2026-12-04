@@ -1,4 +1,4 @@
-import type { BrowserEngine, BrowserOs, BrowserProfile, CustomProxy, ProxyConfig } from "./types";
+import type { BrowserEngine, BrowserOs, BrowserProfile, CustomProxy, ProviderRuntime, ProxyConfig } from "./types";
 
 const UA: Record<BrowserOs, Record<BrowserEngine, string[]>> = {
   macos: {
@@ -90,3 +90,38 @@ export function systemProxy(): ProxyConfig {
 export const OS_LABEL: Record<BrowserOs, string> = { macos: "macOS", windows: "Windows", linux: "Linux" };
 export const ENGINE_LABEL: Record<BrowserEngine, string> = { chrome: "Chrome", firefox: "Firefox" };
 export const PROXY_MODE_LABEL = { system: "跟随系统", custom: "添加代理IP", pool: "选择代理" } as const;
+
+export const CLAUDE_MODELS = [
+  { value: "", label: "跟随 CLI 默认" },
+  { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { value: "claude-fable-5-2", label: "Claude Fable 5.2" },
+] as const;
+
+export const EFFORT_OPTIONS = [
+  { value: "", label: "默认" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+] as const;
+
+export function defaultProviderRuntime(patch?: Partial<ProviderRuntime>): ProviderRuntime {
+  return {
+    t3InstanceId: null,
+    configDir: "",
+    binaryPath: "",
+    defaultModel: "",
+    effort: null,
+    fastMode: false,
+    injectProxyEnv: true,
+    extraEnv: {},
+    workspaceMode: "sharedAssets",
+    externalConfig: false,
+    ...patch,
+  };
+}
+
+export function modelLabel(slug: string | null | undefined): string {
+  if (!slug) return "默认模型";
+  return CLAUDE_MODELS.find((m) => m.value === slug)?.label ?? slug;
+}
