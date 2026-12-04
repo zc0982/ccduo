@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
+import { applyT3Typography } from "./typography";
 import type { Account, AppSnapshot } from "./types";
 
 interface AppData {
@@ -29,6 +30,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refresh();
+    void api.getT3Typography().then(applyT3Typography).catch(() => undefined);
   }, [refresh]);
 
   const putAccount = useCallback((account: Account) => {

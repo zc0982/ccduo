@@ -4,6 +4,10 @@ import type {
   AppSnapshot,
   ConnectionResult,
   ProxyConfig,
+  RuntimeLaunchInfo,
+  T3DetectionSummary,
+  T3DiscoveredInstance,
+  T3TypographySettings,
   WorkspaceSummary,
 } from "./types";
 import { mockBackend } from "./mock";
@@ -30,6 +34,11 @@ export const api = {
   workspaceSummary: () => call<WorkspaceSummary>("workspace_summary"),
   /** Opens `~/.claude/<sub>` (or the directory itself) with the system default app. */
   openWorkspacePath: (sub = "") => call<void>("open_workspace_path", { sub }),
+  detectT3Instances: () => call<T3DetectionSummary>("detect_t3_instances"),
+  scanT3Instances: () => call<T3DiscoveredInstance[]>("scan_t3_instances"),
+  importT3Instances: (instanceIds: string[]) => call<AppSnapshot>("import_t3_instances", { instanceIds }),
+  getRuntimeLaunchInfo: (id: string) => call<RuntimeLaunchInfo>("get_runtime_launch_info", { id }),
+  getT3Typography: () => call<T3TypographySettings>("get_t3_typography"),
 };
 
 export function errorMessage(error: unknown): string {

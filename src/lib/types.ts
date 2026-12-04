@@ -54,17 +54,35 @@ export interface BrowserProfile {
 }
 
 export type AccountStatus = "empty" | "pendingLogin" | "active";
+export type AccountSource = "local" | "t3Code";
+export type WorkspaceLinkMode = "sharedAssets" | "isolated";
+export type ShellKind = "posix" | "powerShell" | "cmd";
 
 export interface Identity {
   label: string;
 }
 
+export interface ProviderRuntime {
+  t3InstanceId: string | null;
+  configDir: string;
+  binaryPath: string;
+  defaultModel: string;
+  effort: string | null;
+  fastMode: boolean;
+  injectProxyEnv: boolean;
+  extraEnv: Record<string, string>;
+  workspaceMode: WorkspaceLinkMode;
+  externalConfig: boolean;
+}
+
 export interface Account {
   id: string;
   name: string;
+  source?: AccountSource;
   identity: Identity | null;
   proxy: ProxyConfig | null;
   browser: BrowserProfile | null;
+  runtime?: ProviderRuntime | null;
   status: AccountStatus;
   createdAt: number;
 }
@@ -73,6 +91,7 @@ export interface AccountInput {
   name: string;
   proxy: ProxyConfig;
   browser: BrowserProfile;
+  runtime?: ProviderRuntime | null;
 }
 
 export interface AppSnapshot {
@@ -101,4 +120,53 @@ export interface WorkspaceSummary {
   projects: number;
   sessions: number;
   cacheBytes: number;
+}
+
+export interface T3DetectionSummary {
+  detected: boolean;
+  rootPath: string | null;
+  total: number;
+  unimported: number;
+}
+
+export interface T3DiscoveredInstance {
+  instanceId: string;
+  displayName: string;
+  enabled: boolean;
+  installed: boolean;
+  version: string | null;
+  status: string | null;
+  defaultModel: string | null;
+  configDir: string | null;
+  binaryPath: string | null;
+  checkedAt: string | null;
+  alreadyImported: boolean;
+}
+
+export interface AssetLinkOutcome {
+  name: string;
+  kind: string;
+  status: string;
+  detail: string | null;
+}
+
+export interface RuntimeLaunchInfo {
+  configDir: string;
+  binary: string;
+  defaultShell: ShellKind;
+  posixCommand: string;
+  powershellCommand: string;
+  cmdCommand: string;
+  envKeys: string[];
+  proxyApplied: boolean;
+  linkOutcomes: AssetLinkOutcome[];
+}
+
+export interface T3TypographySettings {
+  synced: boolean;
+  fontFamilySans: string;
+  fontFamilyCode: string;
+  fontSizeInterface: number;
+  fontSizeCode: number;
+  fontSmoothing: boolean;
 }

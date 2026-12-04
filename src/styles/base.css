@@ -1,6 +1,8 @@
 @import "@fontsource/space-grotesk/700.css";
 @import "@fontsource/inter/400.css";
 @import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
 @import "./tokens.css";
 
 *,
@@ -9,11 +11,19 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: 16px;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+}
+
+#root {
+  isolation: isolate;
 }
 
 body {

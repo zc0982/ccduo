@@ -1,13 +1,13 @@
 /* ── Page scaffolding ───────────────────────────── */
 .stepper {
-  margin-top: 25px;
+  margin-top: 16px;
 }
 
 .stage {
   display: flex;
   flex-direction: column;
   flex: 1;
-  margin-top: 20px;
+  margin-top: 16px;
   animation: stage-in var(--duration-slow) var(--ease-out);
 }
 
@@ -38,15 +38,19 @@
 .windowGrid {
   display: grid;
   grid-template-columns: minmax(0, 544fr) minmax(0, 572fr);
-  gap: 20px;
+  gap: 16px;
   flex: 1;
-  min-height: 558px;
+  min-height: 0;
+}
+
+.windowGrid > * {
+  padding: 16px 20px;
 }
 
 .panel {
   display: flex;
   flex-direction: column;
-  padding-bottom: 8px;
+  padding: 16px 20px;
 }
 
 .paste {
@@ -69,7 +73,7 @@
 }
 
 .modeBlock {
-  margin-top: 19px;
+  margin-top: 16px;
 }
 
 .modeBody {
@@ -81,8 +85,8 @@
 
 .feature {
   display: flex;
-  gap: 16px;
-  margin-top: 26px;
+  gap: 14px;
+  margin-top: 18px;
 }
 
 .featureIcon {
@@ -105,14 +109,14 @@
 }
 
 .modeDivider {
-  margin: 30px 0 23px;
+  margin: 20px 0 16px;
 }
 
 .testRow {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-top: 37px;
+  margin-top: 20px;
 }
 
 /* 添加代理IP */
@@ -178,8 +182,8 @@
 .settings {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 17px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .pair {
@@ -218,7 +222,7 @@
 .matchRows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   margin-top: 2px;
 }
 
@@ -228,7 +232,7 @@
 
 .fingerprint {
   margin-top: auto;
-  padding-top: 13px;
+  padding-top: 8px;
 }
 
 .fingerprint svg {
@@ -239,15 +243,15 @@
 .confirm {
   display: grid;
   grid-template-columns: minmax(0, 680fr) minmax(0, 432fr);
-  gap: 24px;
+  gap: 20px;
   align-items: start;
 }
 
 .accountCard {
   display: flex;
   flex-direction: column;
-  min-height: 438px;
-  padding: 19px 23px 24px;
+  min-height: 0;
+  padding: 20px 24px;
 }
 
 .accountCard > header {
@@ -255,11 +259,57 @@
 }
 
 .nameRow {
-  margin-top: 34px;
+  margin-top: 24px;
+}
+
+.runtimeDivider {
+  margin: 24px 0 20px;
+}
+
+.runtimeSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.runtimeHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--weight-medium);
+}
+
+.runtimeIcon {
+  color: var(--color-accent);
+}
+
+.runtimeToggles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.toggleInline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.toggleDesc {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+}
+
+.configNote {
+  margin-top: 4px;
 }
 
 .accountDivider {
-  margin: 42px 0 31px;
+  margin: 24px 0 22px;
 }
 
 .accountCard .feature {
@@ -268,7 +318,7 @@
 }
 
 .passwordNote {
-  margin-top: 62px;
+  margin-top: 24px;
   color: var(--color-text-muted);
   font-size: var(--text-small);
   line-height: var(--leading-small);
@@ -281,7 +331,10 @@
 .summary {
   display: flex;
   flex-direction: column;
-  padding: 20px 24px 0;
+  padding: 20px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: rgba(255, 255, 255, 0.015);
 }
 
 .summaryTitle {
@@ -291,7 +344,7 @@
 }
 
 .windowName {
-  margin: 22px 0 27px;
+  margin: 12px 0 20px;
   font-size: var(--text-figure);
   line-height: var(--leading-figure);
   font-weight: var(--weight-medium);
@@ -299,7 +352,7 @@
 }
 
 .summaryDivider {
-  margin: 47px 0 29px;
+  margin: 24px 0 20px;
 }
 
 .summaryFeature {
@@ -316,13 +369,12 @@
 }
 
 .summary .featureText {
-  margin-top: 21px;
+  margin-top: 12px;
 }
 
 .editWindow {
   align-self: flex-start;
-  width: 148px;
-  margin-top: 52px;
+  margin-top: 24px;
 }
 
 /* ── 等待登录 / 打开失败 ───────────────────────── */

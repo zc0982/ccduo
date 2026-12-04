@@ -4,7 +4,7 @@
 代码落点：`src/styles/tokens.css`（令牌）· `src/components/ui`（组件）· `src/components/brand`（品牌）· 运行时可在侧栏底部「CCDuo / Desktop」进入 `#/design` 查看活体样张。
 
 > 场景定位：**Operate**（桌面管理工具）。结构可预期、密度稳定、控件标准化；不追求打破网格。
-> 品牌覆盖：Space Grotesk（字标）与 Inter（拉丁辅助）来自已批准的品牌稿，仅用于字标、副标题与色值标注，正文统一 PingFang SC。
+> 字体对齐：界面与等宽字体沿用 T3 Code 客户端默认字体栈（`--font-sans` 与 `--font-mono`，根字号 `16px`、代码 `13px`、开启字体平滑）；`Space Grotesk` 仅用于字标。
 
 ## 1. 品牌
 
@@ -38,7 +38,7 @@
 
 ## 3. 字体与字号
 
-正文 `PingFang SC`；数据/路径 `Menlo`；行高统一 1.5。
+界面默认字体栈 `--font-sans`（`-apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif`）；数据/路径/代码 `--font-mono`（`ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace`，代码字号 `--text-code: 13px`）；行高统一 1.5。
 
 | Token | 字号/行高 · 字重 | 用途 |
 | --- | --- | --- |

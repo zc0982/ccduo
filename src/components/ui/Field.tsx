@@ -1,7 +1,8 @@
-import { forwardRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
-import { ChevronDown } from "lucide-react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { cx } from "@/lib/cx";
 import styles from "./Field.module.css";
+
+export { Select, type SelectChangeEvent, type SelectOption, type SelectProps } from "./Select";
 
 type FieldSize = "md" | "lg";
 
@@ -44,56 +45,6 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
       spellCheck={false}
       {...rest}
     />
-  );
-});
-
-export interface SelectOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-}
-
-export type SelectProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> &
-  FieldStyleProps & {
-    options: readonly SelectOption[];
-    placeholder?: string;
-    wrapperClassName?: string;
-  };
-
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { size = "md", invalid, mono, options, placeholder, className, wrapperClassName, value, ...rest },
-  ref,
-) {
-  return (
-    <span className={cx(styles.selectWrap, wrapperClassName)}>
-      <select
-        ref={ref}
-        value={value}
-        className={cx(
-          styles.field,
-          styles.select,
-          styles[size],
-          invalid && styles.invalid,
-          mono && styles.mono,
-          value === "" && styles.placeholder,
-          className,
-        )}
-        aria-invalid={invalid || undefined}
-        {...rest}
-      >
-        {placeholder !== undefined && (
-          <option value="" disabled>
-            {placeholder}
-          </option>
-        )}
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className={styles.chevron} size={16} strokeWidth={2} aria-hidden />
-    </span>
   );
 });
 

@@ -49,6 +49,48 @@ impl ResolvedProxy {
             format!("{scheme}://{}:{}@{}", self.username, self.password, self.host_port())
         }
     }
+
+    /// Formats a proxy URL suitable for `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`.
+    /// Uses `socks5h://` for SOCKS5 so DNS resolution also stays on the proxy side.
+    pub fn env_url(&self) -> String {
+        let scheme = match self.protocol {
+            ProxyProtocol::Socks5 => "socks5h",
+            ProxyProtocol::Http => "http",
+            ProxyProtocol::Https => "https",
+        };
+        if self.username.is_empty() {
+            format!("{scheme}://{}", self.host_port())
+        } else {
+            format!(
+                "{scheme}://{}:{}@{}",
+                percent_encode_userinfo(&self.username),
+                percent_encode_userinfo(&self.password),
+                self.host_port()
+            )
+        }
+    }
+}
+
+fn percent_encode_userinfo(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+        if unreserved {
+            out.push(*byte as char);
+        } else {
+            out.push('%');
+            out.push(hex_upper(byte >> 4));
+            out.push(hex_upper(byte & 0x0f));
+        }
+    }
+    out
+}
+
+fn hex_upper(nibble: u8) -> char {
+    match nibble {
+        0..=9 => (b'0' + nibble) as char,
+        _ => (b'A' + (nibble - 10)) as char,
+    }
 }
 
 /// `Ok(None)` means "use the system network".
@@ -177,5 +219,34 @@ pub fn refresh_ip(url: &str) -> Result<String, String> {
     match agent(None)?.get(url).call() {
         Ok(resp) => Ok(format!("已请求刷新 · HTTP {}", resp.status())),
         Err(e) => Err(format!("刷新失败 · {}", describe(e))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_url_uses_socks5h_and_encodes_userinfo() {
+        let proxy = ResolvedProxy {
+            protocol: ProxyProtocol::Socks5,
+            host: "proxy.example.com".into(),
+            port: 1080,
+            username: "user@one".into(),
+            password: "p:w/d%?# ".into(),
+        };
+        assert_eq!(proxy.env_url(), "socks5h://user%40one:p%3Aw%2Fd%25%3F%23%20@proxy.example.com:1080");
+    }
+
+    #[test]
+    fn env_url_handles_http_without_auth_and_ipv6() {
+        let proxy = ResolvedProxy {
+            protocol: ProxyProtocol::Https,
+            host: "2001:db8::1".into(),
+            port: 8443,
+            username: String::new(),
+            password: String::new(),
+        };
+        assert_eq!(proxy.env_url(), "https://[2001:db8::1]:8443");
     }
 }

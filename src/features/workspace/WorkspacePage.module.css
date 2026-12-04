@@ -1,14 +1,14 @@
 .openButton {
-  width: 140px;
+  min-width: 120px;
 }
 
 .hero {
   display: flex;
-  align-items: flex-start;
-  gap: 24px;
-  min-height: 116px;
-  margin-top: 37px;
-  padding: 25px 77px 25px 23px;
+  align-items: center;
+  gap: 20px;
+  min-height: 92px;
+  margin-top: 20px;
+  padding: 20px 24px;
 }
 
 .heroIcon {
@@ -49,9 +49,9 @@
 .panels {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
-  gap: 0 35px;
-  margin-top: 24px;
-  padding: 21px 23px 23px;
+  gap: 0 28px;
+  margin-top: 16px;
+  padding: 20px 24px;
 }
 
 .split {
@@ -82,17 +82,17 @@
 }
 
 .rows {
-  margin: 14px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .row {
   display: grid;
-  grid-template-columns: 21px minmax(0, 1fr) 122px;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 17px;
-  min-height: 76px;
+  gap: 16px;
+  min-height: 64px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -101,8 +101,6 @@
 }
 
 .rowIcon {
-  align-self: start;
-  margin-top: 16px;
   color: var(--color-text-muted);
 }
 
@@ -125,6 +123,7 @@
 
 .trailing {
   display: flex;
+  justify-content: flex-end;
 }
 
 .link {
@@ -158,5 +157,5 @@
 
 .warning {
   margin-top: auto;
-  padding: 0 16px 6px;
+  padding-top: 16px;
 }

@@ -1,5 +1,7 @@
 //! Serde models shared with the frontend (`src/lib/types.ts`). Field names are camelCase on the wire.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,14 +136,88 @@ pub struct Identity {
     pub label: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountSource {
+    #[default]
+    Local,
+    T3Code,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceLinkMode {
+    #[default]
+    SharedAssets,
+    Isolated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShellKind {
+    Posix,
+    PowerShell,
+    Cmd,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRuntime {
+    #[serde(default)]
+    pub t3_instance_id: Option<String>,
+    #[serde(default)]
+    pub config_dir: String,
+    #[serde(default)]
+    pub binary_path: String,
+    #[serde(default)]
+    pub default_model: String,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub fast_mode: bool,
+    #[serde(default = "default_true")]
+    pub inject_proxy_env: bool,
+    #[serde(default)]
+    pub extra_env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub workspace_mode: WorkspaceLinkMode,
+    #[serde(default)]
+    pub external_config: bool,
+}
+
+impl Default for ProviderRuntime {
+    fn default() -> Self {
+        Self {
+            t3_instance_id: None,
+            config_dir: String::new(),
+            binary_path: String::new(),
+            default_model: String::new(),
+            effort: None,
+            fast_mode: false,
+            inject_proxy_env: true,
+            extra_env: BTreeMap::new(),
+            workspace_mode: WorkspaceLinkMode::SharedAssets,
+            external_config: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub source: AccountSource,
     pub identity: Option<Identity>,
     pub proxy: Option<ProxyConfig>,
     pub browser: Option<BrowserProfile>,
+    #[serde(default)]
+    pub runtime: Option<ProviderRuntime>,
     pub status: AccountStatus,
     pub created_at: u64,
 }
@@ -152,6 +228,8 @@ pub struct AccountInput {
     pub name: String,
     pub proxy: ProxyConfig,
     pub browser: BrowserProfile,
+    #[serde(default)]
+    pub runtime: Option<ProviderRuntime>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,4 +263,76 @@ pub struct WorkspaceSummary {
     pub projects: u32,
     pub sessions: u32,
     pub cache_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct T3DetectionSummary {
+    pub detected: bool,
+    pub root_path: Option<String>,
+    pub total: u32,
+    pub unimported: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct T3DiscoveredInstance {
+    pub instance_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub status: Option<String>,
+    pub default_model: Option<String>,
+    pub config_dir: Option<String>,
+    pub binary_path: Option<String>,
+    pub checked_at: Option<String>,
+    pub already_imported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetLinkOutcome {
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeLaunchInfo {
+    pub config_dir: String,
+    pub binary: String,
+    pub default_shell: ShellKind,
+    pub posix_command: String,
+    pub powershell_command: String,
+    pub cmd_command: String,
+    pub env_keys: Vec<String>,
+    pub proxy_applied: bool,
+    pub link_outcomes: Vec<AssetLinkOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct T3TypographySettings {
+    pub synced: bool,
+    pub font_family_sans: String,
+    pub font_family_code: String,
+    pub font_size_interface: u32,
+    pub font_size_code: u32,
+    pub font_smoothing: bool,
+}
+
+impl Default for T3TypographySettings {
+    fn default() -> Self {
+        Self {
+            synced: false,
+            font_family_sans: String::new(),
+            font_family_code: String::new(),
+            font_size_interface: 16,
+            font_size_code: 13,
+            font_smoothing: true,
+        }
+    }
 }

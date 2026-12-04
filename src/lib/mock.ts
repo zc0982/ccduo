@@ -3,8 +3,46 @@
  * without Tauri. Seeded with the demo data from the Figma prototype.
  * Set `localStorage.ccduoMockLaunch = "fail"` to preview the launch-failure screen.
  */
-import type { Account, AccountInput, AppSnapshot, ConnectionResult, ProxyConfig, WorkspaceSummary } from "./types";
-import { defaultBrowserProfile } from "./defaults";
+import type {
+  Account,
+  AccountInput,
+  AppSnapshot,
+  ConnectionResult,
+  ProxyConfig,
+  RuntimeLaunchInfo,
+  T3DetectionSummary,
+  T3DiscoveredInstance,
+  T3TypographySettings,
+  WorkspaceSummary,
+} from "./types";
+import { defaultBrowserProfile, defaultProviderRuntime, hostOs } from "./defaults";
+
+const mockT3Instances: Omit<T3DiscoveredInstance, "alreadyImported">[] = [
+  {
+    instanceId: "claudeAgent",
+    displayName: "Claude 主力实例",
+    enabled: true,
+    installed: true,
+    version: "2.1.0",
+    status: "ready",
+    defaultModel: "claude-opus-5-5",
+    configDir: null,
+    binaryPath: null,
+    checkedAt: "2026-12-04T00:56:46.364Z",
+  },
+  {
+    instanceId: "claudeAgent_2",
+    displayName: "Claude 工作区 #2",
+    enabled: true,
+    installed: true,
+    version: "2.1.0",
+    status: "ready",
+    defaultModel: "claude-sonnet-5-5",
+    configDir: "/Users/demo/.claude-work",
+    binaryPath: null,
+    checkedAt: "2026-12-04T00:49:41.540Z",
+  },
+];
 
 const state: AppSnapshot = {
   currentAccountId: "default",
@@ -13,22 +51,43 @@ const state: AppSnapshot = {
     { id: "px-bridge", name: "本地桥接", country: "JP", countryName: "Japan", protocol: "http", host: "127.0.0.1", port: 7890 },
   ],
   accounts: [
-    { id: "default", name: "默认账号", identity: null, proxy: null, browser: null, status: "empty", createdAt: 0 },
+    {
+      id: "default",
+      name: "默认账号",
+      source: "local",
+      identity: null,
+      proxy: null,
+      browser: null,
+      runtime: defaultProviderRuntime({ configDir: "/Users/demo/.claude", externalConfig: true }),
+      status: "empty",
+      createdAt: 0,
+    },
     {
       id: "personal",
       name: "个人账号",
+      source: "local",
       identity: { label: "Personal" },
       proxy: { mode: "pool", custom: null, poolProxyId: "px-travel" },
       browser: defaultBrowserProfile("日常浏览"),
+      runtime: defaultProviderRuntime({
+        configDir: "/Users/demo/Library/Application Support/ccduo/instances/personal",
+        defaultModel: "claude-opus-5-5",
+        effort: "medium",
+      }),
       status: "active",
       createdAt: 1,
     },
     {
       id: "backup",
       name: "备用账号",
+      source: "local",
       identity: null,
       proxy: { mode: "pool", custom: null, poolProxyId: "px-bridge" },
       browser: null,
+      runtime: defaultProviderRuntime({
+        configDir: "/Users/demo/Library/Application Support/ccduo/instances/backup",
+        defaultModel: "claude-sonnet-5-5",
+      }),
       status: "empty",
       createdAt: 2,
     },
@@ -39,18 +98,99 @@ const clone = <T,>(value: T): T => structuredClone(value);
 
 function upsert(id: string, input: AccountInput): Account {
   const existing = state.accounts.find((a) => a.id === id);
+  const baseRuntime = input.runtime ?? existing?.runtime ?? defaultProviderRuntime();
+  const configDir =
+    baseRuntime.configDir ||
+    (id === "default" ? "/Users/demo/.claude" : `/Users/demo/Library/Application Support/ccduo/instances/${id}`);
   const account: Account = {
     id,
     name: input.name.trim(),
+    source: existing?.source ?? "local",
     identity: existing?.identity ?? null,
     proxy: input.proxy,
     browser: input.browser,
+    runtime: {
+      ...baseRuntime,
+      t3InstanceId: existing?.runtime?.t3InstanceId ?? baseRuntime.t3InstanceId ?? null,
+      externalConfig: Boolean(existing?.runtime?.externalConfig || baseRuntime.externalConfig),
+      configDir,
+    },
     status: existing?.status ?? "empty",
     createdAt: existing?.createdAt ?? Date.now(),
   };
   if (existing) Object.assign(existing, account);
   else state.accounts.push(account);
   return account;
+}
+
+function importedT3Ids(): Set<string> {
+  return new Set(
+    state.accounts.map((a) => a.runtime?.t3InstanceId).filter((id): id is string => Boolean(id)),
+  );
+}
+
+function resolveProxyUrl(proxy: ProxyConfig | null): string | null {
+  if (!proxy || proxy.mode === "system") return null;
+  if (proxy.mode === "custom" && proxy.custom?.host && proxy.custom.port) {
+    const scheme = proxy.custom.protocol === "socks5" ? "socks5h" : proxy.custom.protocol;
+    return `${scheme}://${proxy.custom.host}:${proxy.custom.port}`;
+  }
+  if (proxy.mode === "pool") {
+    const p = state.proxies.find((x) => x.id === proxy.poolProxyId);
+    if (!p) return null;
+    const scheme = p.protocol === "socks5" ? "socks5h" : p.protocol;
+    return `${scheme}://${p.host}:${p.port}`;
+  }
+  return null;
+}
+
+function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
+  const rt = account.runtime ?? defaultProviderRuntime();
+  const configDir =
+    rt.configDir ||
+    (account.id === "default"
+      ? "/Users/demo/.claude"
+      : `/Users/demo/Library/Application Support/ccduo/instances/${account.id}`);
+  const winConfigDir = configDir.startsWith("/Users/demo/")
+    ? configDir.replace("/Users/demo/", "C:\\Users\\demo\\").replaceAll("/", "\\")
+    : configDir;
+  const binary = rt.binaryPath || "claude";
+  const proxyUrl = rt.injectProxyEnv ? resolveProxyUrl(account.proxy) : null;
+  const modelFlag = rt.defaultModel ? ` --model '${rt.defaultModel}'` : "";
+  const effortFlag = rt.effort ? ` --effort ${rt.effort}` : "";
+  const cmdModelFlag = rt.defaultModel ? ` --model "${rt.defaultModel}"` : "";
+
+  const posixEnv = [`CLAUDE_CONFIG_DIR='${configDir}'`, ...(proxyUrl ? [`HTTPS_PROXY='${proxyUrl}'`] : [])].join(" ");
+  const psEnv = [
+    `$env:CLAUDE_CONFIG_DIR='${winConfigDir}'`,
+    ...(proxyUrl ? [`$env:HTTPS_PROXY='${proxyUrl}'`] : []),
+  ].join("; ");
+  const cmdEnv = [
+    `set "CLAUDE_CONFIG_DIR=${winConfigDir}"`,
+    ...(proxyUrl ? [`set "HTTPS_PROXY=${proxyUrl}"`] : []),
+  ].join(" && ");
+
+  const isWinHost = hostOs() === "windows";
+  return {
+    configDir,
+    binary,
+    defaultShell: isWinHost ? "powerShell" : "posix",
+    posixCommand: `${posixEnv} ${binary}${modelFlag}${effortFlag}`,
+    powershellCommand: `${psEnv}; ${binary}${modelFlag}${effortFlag}`,
+    cmdCommand: `${cmdEnv} && ${binary}${cmdModelFlag}${effortFlag}`,
+    envKeys: ["CLAUDE_CONFIG_DIR", ...(proxyUrl ? ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] : [])],
+    proxyApplied: Boolean(proxyUrl),
+    linkOutcomes: rt.externalConfig
+      ? []
+      : [
+          { name: "skills", kind: "dir", status: isWinHost ? "junction" : "linked", detail: null },
+          { name: "commands", kind: "dir", status: isWinHost ? "junction" : "linked", detail: null },
+          { name: "plugins", kind: "dir", status: isWinHost ? "junction" : "linked", detail: null },
+          { name: "projects", kind: "dir", status: "existing", detail: null },
+          { name: "settings.json", kind: "file", status: isWinHost ? "hardlinked" : "linked", detail: null },
+          { name: "CLAUDE.md", kind: "file", status: "missingSource", detail: null },
+        ],
+  };
 }
 
 function testConnection(proxy: ProxyConfig): ConnectionResult {
@@ -105,6 +245,64 @@ export async function mockBackend(command: string, args: Record<string, unknown>
         sessions: 28,
         cacheBytes: 128 * 1024 * 1024,
       } satisfies WorkspaceSummary;
+    case "detect_t3_instances": {
+      const imported = importedT3Ids();
+      const unimported = mockT3Instances.filter((i) => !imported.has(i.instanceId)).length;
+      return {
+        detected: true,
+        rootPath: "/Users/demo/.t3",
+        total: mockT3Instances.length,
+        unimported,
+      } satisfies T3DetectionSummary;
+    }
+    case "scan_t3_instances": {
+      const imported = importedT3Ids();
+      return mockT3Instances.map((i) => ({
+        ...i,
+        alreadyImported: imported.has(i.instanceId),
+      })) satisfies T3DiscoveredInstance[];
+    }
+    case "import_t3_instances": {
+      const want = new Set((args.instanceIds as string[] | undefined) ?? []);
+      const imported = importedT3Ids();
+      for (const inst of mockT3Instances) {
+        if (!want.has(inst.instanceId) || imported.has(inst.instanceId)) continue;
+        imported.add(inst.instanceId);
+        const ready = inst.status === "ready";
+        state.accounts.push({
+          id: `acc-${inst.instanceId}`,
+          name: inst.displayName,
+          source: "t3Code",
+          identity: ready ? { label: `T3 · ${inst.instanceId}` } : null,
+          proxy: { mode: "system", custom: null, poolProxyId: null },
+          browser: null,
+          runtime: defaultProviderRuntime({
+            t3InstanceId: inst.instanceId,
+            configDir: inst.configDir ?? "/Users/demo/.claude",
+            binaryPath: inst.binaryPath ?? "",
+            defaultModel: inst.defaultModel ?? "",
+            externalConfig: true,
+          }),
+          status: ready ? "active" : "empty",
+          createdAt: Date.now(),
+        });
+      }
+      return clone(state);
+    }
+    case "get_runtime_launch_info": {
+      const account = state.accounts.find((a) => a.id === args.id);
+      if (!account) throw "账号不存在";
+      return mockRuntimeLaunchInfo(account);
+    }
+    case "get_t3_typography":
+      return {
+        synced: false,
+        fontFamilySans: "",
+        fontFamilyCode: "",
+        fontSizeInterface: 16,
+        fontSizeCode: 13,
+        fontSmoothing: true,
+      } satisfies T3TypographySettings;
     default:
       throw `未实现的命令：${command}`;
   }

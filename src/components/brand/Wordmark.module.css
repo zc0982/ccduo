@@ -27,3 +27,31 @@
   color: var(--color-text-muted);
   text-transform: uppercase;
 }
+
+.compact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--text-body);
+  line-height: 1;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.compactPrimary {
+  flex: none;
+  font-family: var(--font-brand);
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+  letter-spacing: -0.03em;
+}
+
+.compactSecondary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}

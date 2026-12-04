@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, errorMessage } from "@/lib/api";
-import { defaultBrowserProfile, emptyCustomProxy, nextWindowName } from "@/lib/defaults";
+import { defaultBrowserProfile, defaultProviderRuntime, emptyCustomProxy, nextWindowName } from "@/lib/defaults";
 import { isValidHost, isValidPort, isValidUrl, parseProxyString } from "@/lib/proxy";
 import { useAppData } from "@/lib/store";
-import type { BrowserProfile, ConnectionResult, CustomProxy, ProxyConfig, ProxyMode } from "@/lib/types";
+import type { BrowserProfile, ConnectionResult, CustomProxy, ProviderRuntime, ProxyConfig, ProxyMode } from "@/lib/types";
 
 export type Phase = "window" | "confirm" | "waiting" | "failed";
 
@@ -47,12 +48,23 @@ function parseUrls(text: string): string[] {
 }
 
 export function useAddAccountFlow() {
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get("accountId");
   const { snapshot, putAccount } = useAppData();
   const proxies = snapshot?.proxies ?? [];
 
+  const editingAccount = useMemo(
+    () => (editId ? snapshot?.accounts.find((a) => a.id === editId) ?? null : null),
+    [editId, snapshot],
+  );
+
   const takenNames = useMemo(
-    () => (snapshot?.accounts ?? []).map((a) => a.browser?.name).filter((n): n is string => !!n),
-    [snapshot],
+    () =>
+      (snapshot?.accounts ?? [])
+        .filter((a) => a.id !== editingAccount?.id)
+        .map((a) => a.browser?.name)
+        .filter((n): n is string => !!n),
+    [editingAccount?.id, snapshot],
   );
 
   const [phase, setPhase] = useState<Phase>("window");
@@ -66,20 +78,42 @@ export function useAddAccountFlow() {
   const [startupUrlsText, setStartupUrlsText] = useState("https://claude.ai/");
   const [accountName, setAccountName] = useState(() => `新账号 ${(snapshot?.accounts.length ?? 0) + 1}`);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [runtime, setRuntime] = useState<ProviderRuntime>(() => defaultProviderRuntime());
   const [showErrors, setShowErrors] = useState(false);
   const [test, setTest] = useState<TestState>({ status: "idle" });
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Defaults computed before the snapshot loaded may collide; refresh them until the user edits.
-  const [seeded, setSeeded] = useState(!!snapshot);
+  // Seed defaults or prefill from existing account once snapshot is loaded.
+  const [seededFor, setSeededFor] = useState<string | null>(null);
+  const seedKey = snapshot ? `${editId ?? "__new__"}:${snapshot.accounts.length}` : null;
   useEffect(() => {
-    if (seeded || !snapshot) return;
-    setSeeded(true);
-    setBrowser((b) => ({ ...b, name: nextWindowName(takenNames) }));
-    setAccountName(`新账号 ${snapshot.accounts.length + 1}`);
-  }, [seeded, snapshot, takenNames]);
+    if (!snapshot || !seedKey || seededFor === seedKey) return;
+    setSeededFor(seedKey);
+    if (editingAccount) {
+      setAccountId(editingAccount.id);
+      setAccountName(editingAccount.name);
+      if (editingAccount.proxy) {
+        setProxy({
+          mode: editingAccount.proxy.mode,
+          custom: editingAccount.proxy.custom ? { ...editingAccount.proxy.custom } : emptyCustomProxy(),
+          poolProxyId: editingAccount.proxy.poolProxyId ?? "",
+          paste: "",
+        });
+      }
+      if (editingAccount.browser) {
+        setBrowser({ ...editingAccount.browser });
+        setStartupUrlsText(editingAccount.browser.startupUrls.join("\n") || "https://claude.ai/");
+      } else {
+        setBrowser(defaultBrowserProfile(nextWindowName(takenNames)));
+      }
+      setRuntime(editingAccount.runtime ? { ...editingAccount.runtime } : defaultProviderRuntime());
+    } else if (!editId) {
+      setBrowser((b) => ({ ...b, name: nextWindowName(takenNames) }));
+      setAccountName(`新账号 ${snapshot.accounts.length + 1}`);
+    }
+  }, [editId, editingAccount, seedKey, seededFor, snapshot, takenNames]);
 
   // Pick the first pool proxy once the list is known.
   useEffect(() => {
@@ -115,6 +149,10 @@ export function useAddAccountFlow() {
 
   const updateCustom = useCallback((patch: Partial<CustomProxy>) => {
     setProxy((p) => ({ ...p, custom: { ...p.custom, ...patch } }));
+  }, []);
+
+  const updateRuntime = useCallback((patch: Partial<ProviderRuntime>) => {
+    setRuntime((r) => ({ ...r, ...patch }));
   }, []);
 
   const applyPaste = useCallback((text: string) => {
@@ -195,6 +233,7 @@ export function useAddAccountFlow() {
       name: accountName.trim(),
       proxy: toProxyConfig(proxy),
       browser: { ...browser, name: browser.name.trim(), startupUrls: parseUrls(startupUrlsText) },
+      runtime,
     };
     try {
       const account = accountId ? await api.updateAccount(accountId, input) : await api.createAccount(input);
@@ -205,10 +244,12 @@ export function useAddAccountFlow() {
       setSubmitError(errorMessage(error));
       setSubmitting(false);
     }
-  }, [accountId, accountName, browser, launch, proxy, putAccount, startupUrlsText]);
+  }, [accountId, accountName, browser, launch, proxy, putAccount, runtime, startupUrlsText]);
 
   return {
     phase,
+    isEditing: Boolean(editingAccount),
+    editingSource: editingAccount?.source ?? "local",
     proxies,
     proxy,
     setProxy,
@@ -216,6 +257,8 @@ export function useAddAccountFlow() {
     applyPaste,
     browser,
     setBrowser,
+    runtime,
+    updateRuntime,
     startupUrlsText,
     setStartupUrlsText,
     accountName,

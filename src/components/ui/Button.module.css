@@ -34,7 +34,9 @@
 
 .sm {
   height: var(--control-height-sm);
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-3);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
 }
 
 .block {
@@ -64,7 +66,10 @@
 .primary {
   background: var(--color-accent);
   color: var(--color-text-on-accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(242, 165, 65, 0.15);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.25) inset,
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(242, 165, 65, 0.15);
 }
 .primary:hover:not(:disabled) {
   background: var(--color-accent-hover);
@@ -90,10 +95,11 @@
 /* 轻量操作 */
 .ghost {
   background: transparent;
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .ghost:hover:not(:disabled) {
   background: var(--color-overlay-hover);
+  color: var(--color-text);
 }
 .ghost:active:not(:disabled) {
   background: var(--color-overlay-press);
