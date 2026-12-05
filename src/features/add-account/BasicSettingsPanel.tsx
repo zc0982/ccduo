@@ -2,7 +2,7 @@ import { ShieldCheck } from "lucide-react";
 import { Button, Card, CardHeader, FormRow, InlineNote, Segmented, Select, TextArea, TextInput } from "@/components/ui";
 import { ENGINE_LABEL, OS_LABEL, randomUserAgent, userAgentFor } from "@/lib/defaults";
 import type { BrowserEngine, BrowserOs, BrowserProfile, GeoPrompt, MatchMode } from "@/lib/types";
-import type { AddAccountFlow } from "./useAddAccountFlow";
+import type { BrowserFormFlow } from "./useAddAccountFlow";
 import styles from "./AddAccount.module.css";
 
 const OS_OPTIONS = (Object.keys(OS_LABEL) as BrowserOs[]).map((value) => ({ value, label: OS_LABEL[value] }));
@@ -30,7 +30,7 @@ const MATCH_ROWS: { key: MatchKey; label: string }[] = [
 ];
 
 /** 基础设置：系统、内核、UA、启动网页与指纹匹配项。 */
-export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
+export function BasicSettingsPanel({ flow }: { flow: BrowserFormFlow }) {
   const { browser, setBrowser, startupUrlsText, setStartupUrlsText, errors } = flow;
   const set = (patch: Partial<BrowserProfile>) => setBrowser((b) => ({ ...b, ...patch }));
 
@@ -48,7 +48,11 @@ export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
                 value={browser.os}
                 onChange={(e) => {
                   const os = e.target.value as BrowserOs;
-                  set({ os, osVersion: "host", userAgent: userAgentFor(os, browser.engine) });
+                  set({
+                    os,
+                    osVersion: "host",
+                    userAgent: browser.userAgent.trim() ? userAgentFor(os, browser.engine) : "",
+                  });
                 }}
               />
               <Select
@@ -68,7 +72,12 @@ export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
               aria-label="内核"
               options={ENGINE_OPTIONS}
               value={browser.engine}
-              onChange={(engine) => set({ engine, userAgent: userAgentFor(browser.os, engine) })}
+              onChange={(engine) =>
+                set({
+                  engine,
+                  userAgent: browser.userAgent.trim() ? userAgentFor(browser.os, engine) : "",
+                })
+              }
             />
             <Select
               aria-label="内核版本"
@@ -79,21 +88,37 @@ export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
           </div>
         </FormRow>
 
-        <FormRow label="User-Agent">
-          {(id) => (
+        <FormRow label="浏览器标识" hint="留空时自动使用本机浏览器默认标识（推荐，更自然）。">
+          {(id, describedBy) => (
             <div className={styles.uaRow}>
-              <TextInput id={id} value={browser.userAgent} title={browser.userAgent} onChange={(e) => set({ userAgent: e.target.value })} />
-              <Button size="sm" className={styles.w82} onClick={() => set({ userAgent: randomUserAgent(browser.os, browser.engine, browser.userAgent) })}>
-                随机
+              <TextInput
+                id={id}
+                aria-describedby={describedBy}
+                placeholder={`使用本机 ${ENGINE_LABEL[browser.engine]} 默认标识（推荐）`}
+                value={browser.userAgent}
+                title={browser.userAgent}
+                onChange={(e) => set({ userAgent: e.target.value })}
+              />
+              <Button
+                size="sm"
+                className={styles.w82}
+                onClick={() =>
+                  browser.userAgent.trim()
+                    ? set({ userAgent: "" })
+                    : set({ userAgent: randomUserAgent(browser.os, browser.engine, browser.userAgent) })
+                }
+              >
+                {browser.userAgent.trim() ? "恢复默认" : "随机"}
               </Button>
             </div>
           )}
         </FormRow>
 
         <FormRow label="启动网页" hint="每行一个 URL，以 http:// 或 https:// 开头" error={errors.startupUrls} className={styles.urlRow}>
-          {(id) => (
+          {(id, describedBy) => (
             <TextArea
               id={id}
+              aria-describedby={describedBy}
               rows={Math.min(Math.max(startupUrlsText.split("\n").length, 1), 4)}
               value={startupUrlsText}
               invalid={!!errors.startupUrls}
@@ -115,6 +140,18 @@ export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
           <FormRow label="地理位置">
             <Segmented<MatchMode> aria-label="地理位置" className={styles.w300} options={MATCH_OPTIONS} value={browser.geolocation} onChange={(geolocation) => set({ geolocation })} />
           </FormRow>
+          <FormRow label="关闭 IPv6">
+            <Segmented<"off" | "on">
+              aria-label="关闭 IPv6"
+              className={styles.w300}
+              options={[
+                { value: "off", label: "已关闭（推荐）" },
+                { value: "on", label: "允许使用" },
+              ]}
+              value={(browser.disableIpv6 ?? true) ? "off" : "on"}
+              onChange={(v) => set({ disableIpv6: v === "off" })}
+            />
+          </FormRow>
           <FormRow label="声音">
             <Segmented<"on" | "off">
               aria-label="声音"
@@ -131,7 +168,7 @@ export function BasicSettingsPanel({ flow }: { flow: AddAccountFlow }) {
       </div>
 
       <InlineNote size="micro" icon={<ShieldCheck size={15} strokeWidth={2} />} className={styles.fingerprint}>
-        真实指纹默认开启 · 稳定种子随窗口保存
+        打开窗口时会自动对齐代理地区的时区与语言，并开启防本地 IP 与网络泄露保护
       </InlineNote>
     </Card>
   );

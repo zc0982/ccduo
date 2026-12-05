@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { hostOs } from "@/lib/defaults";
 
 export const SIDEBAR_OPEN_KEY = "ccduo:sidebar-open";
-export const SIDEBAR_WIDTH_KEY = "ccduo:sidebar-width:v2";
-export const DEFAULT_SIDEBAR_WIDTH = 180;
-export const MIN_SIDEBAR_WIDTH = 172;
+export const SIDEBAR_WIDTH_KEY = "ccduo:sidebar-width:v3";
+export const DEFAULT_SIDEBAR_WIDTH = 208;
+export const MIN_SIDEBAR_WIDTH = 192;
 export const MAX_SIDEBAR_WIDTH = 280;
 export const COLLAPSE_DRAG_THRESHOLD = 100;
 

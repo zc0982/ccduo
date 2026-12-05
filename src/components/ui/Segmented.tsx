@@ -19,6 +19,18 @@ export interface SegmentedProps<T extends string> {
   style?: CSSProperties;
 }
 
+/** Resolves roving tabindex so a group stays keyboard-reachable even when value matches no enabled option. */
+export function resolveRovingTabIndex<T extends string>(
+  options: readonly Pick<SegmentedOption<T>, "value" | "disabled">[],
+  value: T,
+  index: number,
+): 0 | -1 {
+  const activeIndex = options.findIndex((option) => option.value === value && !option.disabled);
+  if (activeIndex >= 0) return index === activeIndex ? 0 : -1;
+  const firstEnabled = options.findIndex((option) => !option.disabled);
+  return index === firstEnabled ? 0 : -1;
+}
+
 /** 分段选择：等宽选项，选中项使用琥珀描边与文字。 */
 export function Segmented<T extends string>({
   options,
@@ -58,7 +70,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={resolveRovingTabIndex(options, value, index)}
             disabled={option.disabled}
             className={cx(styles.option, selected && styles.selected)}
             onClick={() => onChange(option.value)}

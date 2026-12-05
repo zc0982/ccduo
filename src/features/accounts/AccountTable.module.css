@@ -1,37 +1,79 @@
-.table {
+.tableScroll {
+  overflow-x: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
 }
 
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.9fr) minmax(0, 1.15fr) minmax(0, 1.25fr) 168px;
-  align-items: center;
-  gap: 12px;
-  min-height: 68px;
-  padding: 0 20px;
+.table {
+  width: 100%;
+  min-width: 820px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.accountCol {
+  width: 28%;
+}
+
+.runtimeCol {
+  width: 24%;
+}
+
+.proxyCol {
+  width: 15%;
+}
+
+.windowCol {
+  width: 16%;
+}
+
+.actionCol {
+  width: 224px;
+}
+
+.table th,
+.table td {
+  padding: 0 12px 0 0;
+  font-weight: var(--weight-regular);
+  vertical-align: middle;
   border-bottom: 1px solid var(--color-border);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.row:last-child {
-  border-bottom: 0;
+.table th:first-child,
+.table td:first-child {
+  padding-left: 20px;
 }
 
-.row:not(.head):hover {
-  background: rgba(255, 255, 255, 0.02);
+.table th:last-child,
+.table td:last-child {
+  padding-right: 20px;
 }
 
-.head {
-  min-height: 44px;
+.table thead th {
+  height: 44px;
   background: rgba(255, 255, 255, 0.015);
   color: var(--color-text-muted);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
   font-weight: var(--weight-medium);
+}
+
+.table tbody th,
+.table tbody td {
+  height: 68px;
+}
+
+.row:last-child > * {
+  border-bottom: 0;
+}
+
+.row:hover > * {
+  background: rgba(255, 255, 255, 0.02);
 }
 
 .headAction {
@@ -95,6 +137,7 @@
 }
 
 .value {
+  display: block;
   min-width: 0;
   font-size: var(--text-small);
   line-height: var(--leading-small);
@@ -121,6 +164,28 @@
   text-underline-offset: 3px;
 }
 
+.windowLink {
+  max-width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.windowLink:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .action {
   display: flex;
   align-items: center;
@@ -130,6 +195,22 @@
 
 .switch {
   min-width: 68px;
+}
+
+.deleteBtn:hover:not(:disabled) {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.deleteSpacer {
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  flex: none;
+}
+
+.placeholderCell {
+  padding: 0;
+  height: auto;
 }
 
 .placeholder {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidUrl, parseProxyString, proxyLabel } from "../proxy";
+import { isValidUrl, parseProxyString, parseProxyStringDetailed, proxyLabel, validateSsPassword } from "../proxy";
 import { nextWindowName } from "../defaults";
 
 describe("parseProxyString (智能识别)", () => {
@@ -48,6 +48,83 @@ describe("parseProxyString (智能识别)", () => {
     expect(parseProxyString("h:70000")).toBeNull();
     expect(parseProxyString("h:port")).toBeNull();
   });
+
+  it("parses SIP002, SS-2022, Legacy, UTF-8, and IPv6 ss:// URIs", () => {
+    // SIP002 Base64URL without padding + fragment
+    const b64url = btoa("aes-256-gcm:my:sec@ret").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    expect(parseProxyString(`ss://${b64url}@jp.example.com:8388#Tokyo`)).toEqual({
+      protocol: "ss",
+      cipher: "aes-256-gcm",
+      password: "my:sec@ret",
+      username: "",
+      refreshUrl: "",
+      host: "jp.example.com",
+      port: 8388,
+      ipVersion: "ipv4",
+    });
+
+    // SIP002 plaintext userinfo with percent-encoded special chars (+ / = :) and UTF-8
+    expect(parseProxyString("ss://chacha20-ietf-poly1305:p%2B%2F%3D%3A%E5%AF%86@198.51.100.8:443/#node")).toEqual({
+      protocol: "ss",
+      cipher: "chacha20-ietf-poly1305",
+      password: "p+/=:密",
+      username: "",
+      refreshUrl: "",
+      host: "198.51.100.8",
+      port: 443,
+      ipVersion: "ipv4",
+    });
+
+    // SS-2022 AES-128 multi-user identity chain + IPv6
+    const psk16A = "AAAAAAAAAAAAAAAAAAAAAA==";
+    const psk16B = "AQEBAQEBAQEBAQEBAQEBAQ==";
+    expect(
+      parseProxyString(`ss://2022-blake3-aes-128-gcm:${encodeURIComponent(`${psk16A}:${psk16B}`)}@[2001:db8::1]:9443#v6`),
+    ).toEqual({
+      protocol: "ss",
+      cipher: "2022-blake3-aes-128-gcm",
+      password: `${psk16A}:${psk16B}`,
+      username: "",
+      refreshUrl: "",
+      host: "2001:db8::1",
+      port: 9443,
+      ipVersion: "ipv6",
+    });
+
+    // Legacy standard Base64 containing '/' and '@' in password
+    const legacy = btoa("aes-128-gcm:p@ss/word@sg.example.com:10443");
+    expect(parseProxyString(`ss://${legacy}#Legacy`)).toEqual({
+      protocol: "ss",
+      cipher: "aes-128-gcm",
+      password: "p@ss/word",
+      username: "",
+      refreshUrl: "",
+      host: "sg.example.com",
+      port: 10443,
+      ipVersion: "ipv4",
+    });
+  });
+
+  it("rejects SIP003 plugins, legacy stream ciphers, and malformed SS-2022 keys with clear reasons", () => {
+    const b64 = btoa("aes-256-gcm:pass");
+    const withPlugin = parseProxyStringDetailed(`ss://${b64}@h.example:8388/?foo=1&plugin=obfs-local%3Bobfs%3Dhttp#p`);
+    expect(withPlugin.ok).toBe(false);
+    if (!withPlugin.ok) expect(withPlugin.error).toContain("SIP003");
+
+    const weakCipher = parseProxyStringDetailed(`ss://${btoa("rc4-md5:pass")}@h.example:8388`);
+    expect(weakCipher.ok).toBe(false);
+    if (!weakCipher.ok) expect(weakCipher.error).toContain("rc4-md5");
+
+    // SS-2022 must not wrap userinfo in base64
+    const psk16 = "AAAAAAAAAAAAAAAAAAAAAA==";
+    const b64Ss2022 = parseProxyStringDetailed(`ss://${btoa(`2022-blake3-aes-128-gcm:${psk16}`)}@h.example:8388`);
+    expect(b64Ss2022.ok).toBe(false);
+
+    // SS-2022 ChaCha20 rejects multi-user identity chain
+    const psk32 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    expect(validateSsPassword("2022-blake3-chacha20-poly1305", psk32)).toBeUndefined();
+    expect(validateSsPassword("2022-blake3-chacha20-poly1305", `${psk32}:${psk32}`)).toBeDefined();
+  });
 });
 
 describe("isValidUrl", () => {
@@ -66,6 +143,26 @@ describe("proxyLabel", () => {
     expect(proxyLabel({ mode: "system", custom: null, poolProxyId: null }, pool)).toBe("跟随系统");
     expect(proxyLabel({ mode: "pool", custom: null, poolProxyId: "p1" }, pool)).toBe("旅居网络");
     expect(proxyLabel({ mode: "pool", custom: null, poolProxyId: "gone" }, pool)).toBe("已移除的代理");
+    expect(
+      proxyLabel(
+        {
+          mode: "custom",
+          custom: {
+            protocol: "ss",
+            host: "2001:db8::1",
+            port: 8388,
+            username: "",
+            password: "secret",
+            cipher: "aes-256-gcm",
+            ipVersion: "ipv6",
+            refreshUrl: "",
+            checker: "ipinfo",
+          },
+          poolProxyId: null,
+        },
+        pool,
+      ),
+    ).toBe("SS (aes-256-gcm) · [2001:db8::1]:8388");
   });
 });
 

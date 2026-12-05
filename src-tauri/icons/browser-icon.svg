@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="plateGrad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2027"/>
+      <stop offset="100%" stop-color="#141519"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="260" y1="224" x2="740" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8BC66"/>
+      <stop offset="100%" stop-color="#EA9833"/>
+    </linearGradient>
+    <linearGradient id="ivoryGrad" x1="240" y1="420" x2="520" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7F3EC"/>
+      <stop offset="100%" stop-color="#E5DDD0"/>
+    </linearGradient>
+    <linearGradient id="slateGrad" x1="520" y1="440" x2="780" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#474B5B"/>
+      <stop offset="100%" stop-color="#313440"/>
+    </linearGradient>
+    <radialGradient id="coreGrad" cx="480" cy="476" r="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBC676"/>
+      <stop offset="65%" stop-color="#F2A541"/>
+      <stop offset="100%" stop-color="#D98827"/>
+    </radialGradient>
+    <clipPath id="globeClip">
+      <circle cx="512" cy="512" r="288"/>
+    </clipPath>
+  </defs>
+
+  <!-- macOS Squircle Plate matching CCDuo AppIcon proportions -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plateGrad)"/>
+  <rect x="103" y="103" width="818" height="818" rx="182" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="6"/>
+
+  <!-- Subtle dark well behind browser ring -->
+  <circle cx="512" cy="512" r="302" fill="#0D0E11" fill-opacity="0.72"/>
+
+  <!-- Three-blade Chrome-inspired swirl in CCDuo palette (Amber / Warm Ivory / Obsidian Slate) -->
+  <g clip-path="url(#globeClip)">
+    <path d="M 406.34 573.00 L 275.90 347.07 A 288.00 288.00 0 0 1 772.88 390.00 L 512.00 390.00 L 512.00 512.00 Z" fill="url(#amberGrad)"/>
+    <path d="M 617.66 573.00 L 487.21 798.93 A 288.00 288.00 0 0 1 275.90 347.07 L 406.34 573.00 L 512.00 512.00 Z" fill="url(#ivoryGrad)"/>
+    <path d="M 512.00 390.00 L 772.88 390.00 A 288.00 288.00 0 0 1 487.21 798.93 L 617.66 573.00 L 512.00 512.00 Z" fill="url(#slateGrad)"/>
+    <!-- Crisp dark seam lines between blades for sharp Dock legibility at small sizes -->
+    <line x1="512.00" y1="390.00" x2="772.88" y2="390.00" stroke="#17181C" stroke-width="10"/>
+    <line x1="617.66" y1="573.00" x2="487.21" y2="798.93" stroke="#17181C" stroke-width="10"/>
+    <line x1="406.34" y1="573.00" x2="275.90" y2="347.07" stroke="#17181C" stroke-width="10"/>
+  </g>
+
+  <!-- Center dark isolation ring & CCDuo amber core -->
+  <circle cx="512" cy="512" r="134" fill="#17181C"/>
+  <circle cx="512" cy="512" r="98" fill="url(#coreGrad)"/>
+  <circle cx="512" cy="512" r="95" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+</svg>

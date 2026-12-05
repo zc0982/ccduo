@@ -51,3 +51,10 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .track,
+  .thumb {
+    transition: none;
+  }
+}

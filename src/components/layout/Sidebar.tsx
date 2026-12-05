@@ -1,7 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import type { LucideIcon } from "lucide-react";
 import { CircleHelp, Folder, Globe, Monitor, Network, PanelLeftClose, PanelsTopLeft, UserRound } from "lucide-react";
-import { NavLink } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { Tooltip } from "@/components/ui";
 import { isTauri } from "@/lib/api";
@@ -203,11 +203,7 @@ export function Sidebar() {
                 <i />
               </span>
             )}
-            <div className={styles.compactBrand} data-tauri-drag-region>
-              <Wordmark compact />
-            </div>
-            <div className={styles.dragSpacer} data-tauri-drag-region />
-            <Tooltip content="收起侧边栏" shortcut={shortcut} side="right">
+            <Tooltip content="收起侧边栏" shortcut={shortcut} side="bottom">
               <button
                 type="button"
                 className={styles.collapseBtn}
@@ -217,6 +213,10 @@ export function Sidebar() {
                 <PanelLeftClose size={16} strokeWidth={1.7} aria-hidden />
               </button>
             </Tooltip>
+            <Link to="/workspace" className={styles.brandLink} aria-label="CCDuo 首页">
+              <Wordmark compact />
+            </Link>
+            <div className={styles.dragSpacer} data-tauri-drag-region />
           </div>
 
           <nav className={styles.nav} aria-label="主导航">

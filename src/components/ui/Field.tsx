@@ -15,7 +15,7 @@ interface FieldStyleProps {
 export type TextInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & FieldStyleProps;
 
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
-  { size = "md", invalid, mono, className, ...rest },
+  { size = "md", invalid, mono, className, autoComplete = "off", ...rest },
   ref,
 ) {
   return (
@@ -24,7 +24,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       className={cx(styles.field, styles[size], invalid && styles.invalid, mono && styles.mono, className)}
       aria-invalid={invalid || undefined}
       spellCheck={false}
-      autoComplete="off"
+      autoComplete={autoComplete}
       {...rest}
     />
   );

@@ -18,6 +18,7 @@ pub enum ProxyProtocol {
     Socks5,
     Http,
     Https,
+    Ss,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +36,7 @@ pub enum IpChecker {
     Ipapi,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomProxy {
     pub protocol: ProxyProtocol,
@@ -45,13 +46,15 @@ pub struct CustomProxy {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub cipher: String,
     pub ip_version: IpVersion,
     #[serde(default)]
     pub refresh_url: String,
     pub checker: IpChecker,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyConfig {
     pub mode: ProxyMode,
@@ -73,6 +76,8 @@ pub struct PoolProxy {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub cipher: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +110,7 @@ pub enum GeoPrompt {
     Block,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserProfile {
     pub name: String,
@@ -121,6 +126,8 @@ pub struct BrowserProfile {
     pub geo_prompt: GeoPrompt,
     pub geolocation: MatchMode,
     pub sound: bool,
+    #[serde(default = "default_true")]
+    pub disable_ipv6: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +188,8 @@ pub struct ProviderRuntime {
     pub fast_mode: bool,
     #[serde(default = "default_true")]
     pub inject_proxy_env: bool,
+    #[serde(default = "default_true")]
+    pub inject_browser_env: bool,
     #[serde(default)]
     pub extra_env: BTreeMap<String, String>,
     #[serde(default)]
@@ -199,6 +208,7 @@ impl Default for ProviderRuntime {
             effort: None,
             fast_mode: false,
             inject_proxy_env: true,
+            inject_browser_env: true,
             extra_env: BTreeMap::new(),
             workspace_mode: WorkspaceLinkMode::SharedAssets,
             external_config: false,
@@ -230,6 +240,112 @@ pub struct AccountInput {
     pub browser: BrowserProfile,
     #[serde(default)]
     pub runtime: Option<ProviderRuntime>,
+    /// When set, bind this account to an existing `BrowserWindow` (preserving its
+    /// `profile_key`, cookies/login state, proxy, and exit check) instead of creating one.
+    #[serde(default)]
+    pub existing_window_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowRunStatus {
+    Running,
+    #[default]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditStatus {
+    Pass,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentCheckItem {
+    pub key: String,
+    pub title: String,
+    pub status: AuditStatus,
+    pub summary: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowExitCheck {
+    pub ok: bool,
+    pub exit_ip: Option<String>,
+    #[serde(default)]
+    pub exit_ipv6: Option<String>,
+    #[serde(default)]
+    pub ipv6_checked: bool,
+    pub country: Option<String>,
+    pub region: Option<String>,
+    pub city: Option<String>,
+    pub timezone: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub message: String,
+    pub checked_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserWindow {
+    pub id: String,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub profile_key: String,
+    pub proxy: ProxyConfig,
+    pub profile: BrowserProfile,
+    #[serde(default)]
+    pub last_check: Option<WindowExitCheck>,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub last_launched_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserWindowInput {
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    pub proxy: ProxyConfig,
+    pub profile: BrowserProfile,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowRuntimeState {
+    pub window_id: String,
+    pub status: WindowRunStatus,
+    pub pid: Option<u32>,
+    pub profile_dir: String,
+    pub profile_exists: bool,
+    pub profile_size_bytes: u64,
+    pub browser_installed: bool,
+    pub browser_path: Option<String>,
+    pub local_socks5_url: Option<String>,
+    pub active_proxy_label: Option<String>,
+    pub proxy_restart_required: bool,
+    pub audit: Vec<EnvironmentCheckItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowCheckReport {
+    pub window_id: String,
+    pub runtime: WindowRuntimeState,
+    pub exit_check: WindowExitCheck,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +354,8 @@ pub struct AppSnapshot {
     pub accounts: Vec<Account>,
     pub current_account_id: String,
     pub proxies: Vec<PoolProxy>,
+    #[serde(default)]
+    pub windows: Vec<BrowserWindow>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -246,8 +364,14 @@ pub struct ConnectionResult {
     pub ok: bool,
     pub latency_ms: Option<u64>,
     pub exit_ip: Option<String>,
+    pub exit_ipv6: Option<String>,
+    pub ipv6_checked: bool,
     pub country: Option<String>,
+    pub region: Option<String>,
+    pub city: Option<String>,
+    pub timezone: Option<String>,
     pub message: String,
+    pub local_socks5_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -310,6 +434,12 @@ pub struct RuntimeLaunchInfo {
     pub cmd_command: String,
     pub env_keys: Vec<String>,
     pub proxy_applied: bool,
+    pub local_socks5_url: Option<String>,
+    pub local_http_url: Option<String>,
+    pub browser_applied: bool,
+    pub bound_browser_name: Option<String>,
+    pub bound_browser_engine: Option<BrowserEngine>,
+    pub settings_browser_override: Option<String>,
     pub link_outcomes: Vec<AssetLinkOutcome>,
 }
 

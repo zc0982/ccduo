@@ -1,208 +1,175 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errorMessage } from "@/lib/api";
-import { defaultBrowserProfile, defaultProviderRuntime, emptyCustomProxy, nextWindowName } from "@/lib/defaults";
-import { isValidHost, isValidPort, isValidUrl, parseProxyString } from "@/lib/proxy";
+import { defaultBrowserProfile, defaultProviderRuntime, nextWindowName } from "@/lib/defaults";
+import { focusFirstInvalidControl } from "@/lib/keyboard";
 import { useAppData } from "@/lib/store";
-import type { BrowserProfile, ConnectionResult, CustomProxy, ProviderRuntime, ProxyConfig, ProxyMode } from "@/lib/types";
+import type { ProviderRuntime, ProxyMode } from "@/lib/types";
+import {
+  parseUrls,
+  proxyDraftFromConfig,
+  toProxyConfig,
+  useBrowserFormDraft,
+  type BrowserFormFlow,
+  type ProxyDraft,
+  type TestState,
+  type WindowErrors,
+} from "./useBrowserFormDraft";
 
+export { toProxyConfig, type BrowserFormFlow, type ProxyDraft, type TestState, type WindowErrors };
 export type Phase = "window" | "confirm" | "waiting" | "failed";
-
-export interface ProxyDraft {
-  mode: ProxyMode;
-  custom: CustomProxy;
-  poolProxyId: string;
-  /** 智能识别 raw text. */
-  paste: string;
-}
-
-export type TestState = { status: "idle" } | { status: "testing" } | { status: "done"; result: ConnectionResult };
-
-export type WindowErrors = Partial<Record<"name" | "host" | "port" | "refreshUrl" | "pool" | "startupUrls" | "paste", string>>;
-
-export function toProxyConfig(draft: ProxyDraft): ProxyConfig {
-  switch (draft.mode) {
-    case "custom":
-      return {
-        mode: "custom",
-        custom: {
-          ...draft.custom,
-          host: draft.custom.host.trim(),
-          username: draft.custom.username.trim(),
-          refreshUrl: draft.custom.refreshUrl.trim(),
-        },
-        poolProxyId: null,
-      };
-    case "pool":
-      return { mode: "pool", custom: null, poolProxyId: draft.poolProxyId || null };
-    default:
-      return { mode: "system", custom: null, poolProxyId: null };
-  }
-}
-
-function parseUrls(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
+export type WindowBindingMode = "existing" | "new";
 
 export function useAddAccountFlow() {
   const [searchParams] = useSearchParams();
   const editId = searchParams.get("accountId");
-  const { snapshot, putAccount } = useAppData();
+  const { snapshot, windowStatuses, putAccount, refresh, refreshWindowStatuses } = useAppData();
   const proxies = snapshot?.proxies ?? [];
+  const windows = snapshot?.windows ?? [];
+  const accounts = snapshot?.accounts ?? [];
 
   const editingAccount = useMemo(
     () => (editId ? snapshot?.accounts.find((a) => a.id === editId) ?? null : null),
     [editId, snapshot],
   );
 
-  const takenNames = useMemo(
-    () =>
-      (snapshot?.accounts ?? [])
-        .filter((a) => a.id !== editingAccount?.id)
-        .map((a) => a.browser?.name)
-        .filter((n): n is string => !!n),
-    [editingAccount?.id, snapshot],
+  const selectableWindows = useMemo(
+    () => windows.filter((w) => !w.accountId || (editingAccount && w.accountId === editingAccount.id)),
+    [editingAccount, windows],
   );
 
+  const takenNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const acc of snapshot?.accounts ?? []) {
+      if (acc.id !== editingAccount?.id && acc.browser?.name) names.add(acc.browser.name);
+    }
+    for (const win of snapshot?.windows ?? []) {
+      if (win.accountId !== editingAccount?.id && win.profile.name) names.add(win.profile.name);
+    }
+    return [...names];
+  }, [editingAccount?.id, snapshot]);
+
   const [phase, setPhase] = useState<Phase>("window");
-  const [proxy, setProxy] = useState<ProxyDraft>(() => ({
-    mode: "system",
-    custom: emptyCustomProxy(),
-    poolProxyId: "",
-    paste: "",
-  }));
-  const [browser, setBrowser] = useState<BrowserProfile>(() => defaultBrowserProfile(nextWindowName(takenNames)));
-  const [startupUrlsText, setStartupUrlsText] = useState("https://claude.ai/");
+  const [windowBindingMode, setWindowBindingModeState] = useState<WindowBindingMode>("new");
+  const [selectedWindowId, setSelectedWindowIdState] = useState<string>("");
+  const [existingWindowTouched, setExistingWindowTouched] = useState(false);
+
+  const draft = useBrowserFormDraft({
+    initialName: nextWindowName(takenNames),
+    takenNames,
+    proxies,
+  });
   const [accountName, setAccountName] = useState(() => `新账号 ${(snapshot?.accounts.length ?? 0) + 1}`);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<ProviderRuntime>(() => defaultProviderRuntime());
-  const [showErrors, setShowErrors] = useState(false);
-  const [test, setTest] = useState<TestState>({ status: "idle" });
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const selectedWindow = useMemo(
+    () => selectableWindows.find((w) => w.id === selectedWindowId) ?? null,
+    [selectableWindows, selectedWindowId],
+  );
+
+  const setWindowBindingMode = useCallback(
+    (mode: WindowBindingMode) => {
+      setWindowBindingModeState(mode);
+      setExistingWindowTouched(false);
+      if (mode === "existing" && !selectableWindows.some((w) => w.id === selectedWindowId)) {
+        setSelectedWindowIdState(selectableWindows[0]?.id ?? "");
+      }
+    },
+    [selectableWindows, selectedWindowId],
+  );
+
+  const setSelectedWindowId = useCallback((id: string) => {
+    setSelectedWindowIdState(id);
+    setExistingWindowTouched(false);
+  }, []);
+
   // Seed defaults or prefill from existing account once snapshot is loaded.
   const [seededFor, setSeededFor] = useState<string | null>(null);
-  const seedKey = snapshot ? `${editId ?? "__new__"}:${snapshot.accounts.length}` : null;
+  const seedKey = snapshot ? (editId ?? "__new__") : null;
+  const { setProxy: setDraftProxy, setBrowser: setDraftBrowser, setStartupUrlsText: setDraftUrls } = draft;
   useEffect(() => {
-    if (!snapshot || !seedKey || seededFor === seedKey) return;
+    if (!snapshot || !seedKey || seededFor === seedKey || phase !== "window") return;
     setSeededFor(seedKey);
+    const currentLinked = editingAccount
+      ? snapshot.windows.find((w) => w.accountId === editingAccount.id) ?? null
+      : null;
+    const firstAvailable = currentLinked ?? snapshot.windows.find((w) => !w.accountId) ?? null;
+
+    if (firstAvailable) {
+      setWindowBindingModeState("existing");
+      setSelectedWindowIdState(firstAvailable.id);
+    } else {
+      setWindowBindingModeState("new");
+      setSelectedWindowIdState("");
+    }
+
     if (editingAccount) {
       setAccountId(editingAccount.id);
       setAccountName(editingAccount.name);
       if (editingAccount.proxy) {
-        setProxy({
-          mode: editingAccount.proxy.mode,
-          custom: editingAccount.proxy.custom ? { ...editingAccount.proxy.custom } : emptyCustomProxy(),
-          poolProxyId: editingAccount.proxy.poolProxyId ?? "",
-          paste: "",
-        });
+        setDraftProxy(proxyDraftFromConfig(editingAccount.proxy, proxies[0]?.id ?? ""));
       }
       if (editingAccount.browser) {
-        setBrowser({ ...editingAccount.browser });
-        setStartupUrlsText(editingAccount.browser.startupUrls.join("\n") || "https://claude.ai/");
+        setDraftBrowser({
+          ...editingAccount.browser,
+          disableIpv6: editingAccount.browser.disableIpv6 ?? true,
+        });
+        setDraftUrls(editingAccount.browser.startupUrls.join("\n") || "https://claude.ai/");
       } else {
-        setBrowser(defaultBrowserProfile(nextWindowName(takenNames)));
+        setDraftBrowser(defaultBrowserProfile(nextWindowName(takenNames)));
       }
       setRuntime(editingAccount.runtime ? { ...editingAccount.runtime } : defaultProviderRuntime());
     } else if (!editId) {
-      setBrowser((b) => ({ ...b, name: nextWindowName(takenNames) }));
+      setDraftBrowser((b) => ({ ...b, name: nextWindowName(takenNames) }));
       setAccountName(`新账号 ${snapshot.accounts.length + 1}`);
     }
-  }, [editId, editingAccount, seedKey, seededFor, snapshot, takenNames]);
+  }, [editId, editingAccount, phase, proxies, seedKey, seededFor, setDraftBrowser, setDraftProxy, setDraftUrls, snapshot, takenNames]);
 
-  // Pick the first pool proxy once the list is known.
-  useEffect(() => {
-    if (!proxy.poolProxyId && proxies.length) setProxy((p) => ({ ...p, poolProxyId: proxies[0].id }));
-  }, [proxies, proxy.poolProxyId]);
-
-  // A test result only describes the proxy it was run against.
-  const proxyKey = JSON.stringify(toProxyConfig(proxy));
-  useEffect(() => {
-    setTest({ status: "idle" });
-  }, [proxyKey]);
-
-  const errors = useMemo<WindowErrors>(() => {
-    const e: WindowErrors = {};
-    if (!browser.name.trim()) e.name = "请填写浏览器名称";
-    if (proxy.mode === "custom") {
-      if (!isValidHost(proxy.custom.host)) e.host = "请填写代理主机";
-      if (!isValidPort(proxy.custom.port)) e.port = "端口应为 1–65535";
-      if (proxy.custom.refreshUrl.trim() && !isValidUrl(proxy.custom.refreshUrl)) e.refreshUrl = "刷新 URL 需以 http:// 或 https:// 开头";
-      if (proxy.paste.trim() && !parseProxyString(proxy.paste)) e.paste = "无法识别，请检查格式";
-    }
-    if (proxy.mode === "pool" && !proxies.some((p) => p.id === proxy.poolProxyId)) {
-      e.pool = proxies.length ? "请选择代理" : "代理池为空，可切换至“添加代理IP”";
-    }
-    const urls = parseUrls(startupUrlsText);
-    if (!urls.length) e.startupUrls = "至少填写一个启动网页";
-    else if (urls.some((u) => !isValidUrl(u))) e.startupUrls = "每行一个 URL，需以 http:// 或 https:// 开头";
-    return e;
-  }, [browser.name, proxy, proxies, startupUrlsText]);
-
-  const visibleErrors = showErrors ? errors : {};
-  const hasProxyError = Boolean(errors.host || errors.port || errors.pool);
-
-  const updateCustom = useCallback((patch: Partial<CustomProxy>) => {
-    setProxy((p) => ({ ...p, custom: { ...p.custom, ...patch } }));
-  }, []);
+  const existingWindowError =
+    existingWindowTouched && windowBindingMode === "existing" && !selectedWindow
+      ? selectableWindows.length > 0
+        ? "请选择一个要关联的浏览器窗口"
+        : "当前没有可用的空闲浏览器窗口，请切换为「新建浏览器窗口」"
+      : undefined;
 
   const updateRuntime = useCallback((patch: Partial<ProviderRuntime>) => {
     setRuntime((r) => ({ ...r, ...patch }));
   }, []);
 
-  const applyPaste = useCallback((text: string) => {
-    setProxy((p) => {
-      const parsed = parseProxyString(text);
-      return { ...p, paste: text, custom: parsed ? { ...p.custom, ...parsed } : p.custom };
-    });
-  }, []);
-
-  const runTest = useCallback(async () => {
-    if (hasProxyError) {
-      setShowErrors(true);
-      return;
-    }
-    setTest({ status: "testing" });
-    try {
-      setTest({ status: "done", result: await api.testConnection(toProxyConfig(proxy)) });
-    } catch (error) {
-      setTest({ status: "done", result: { ok: false, latencyMs: null, exitIp: null, country: null, message: errorMessage(error) } });
-    }
-  }, [proxy, hasProxyError]);
-
-  const [refresh, setRefresh] = useState<{ busy: boolean; message: string | null; ok: boolean }>({ busy: false, message: null, ok: true });
-  const refreshIp = useCallback(async () => {
-    const url = proxy.custom.refreshUrl.trim();
-    if (!isValidUrl(url)) {
-      setShowErrors(true);
-      return;
-    }
-    setRefresh({ busy: true, message: null, ok: true });
-    try {
-      setRefresh({ busy: false, message: await api.refreshProxyIp(url), ok: true });
-      setTest({ status: "idle" });
-    } catch (error) {
-      setRefresh({ busy: false, message: errorMessage(error), ok: false });
-    }
-  }, [proxy.custom.refreshUrl]);
-
   const goConfirm = useCallback(() => {
-    setShowErrors(true);
-    if (Object.values(errors).some(Boolean)) return false;
-    setShowErrors(false);
+    if (windowBindingMode === "existing") {
+      if (!selectedWindow) {
+        setExistingWindowTouched(true);
+        return false;
+      }
+      setExistingWindowTouched(false);
+      setPhase("confirm");
+      return true;
+    }
+    draft.setShowErrors(true);
+    if (Object.values(draft.rawErrors).some(Boolean)) {
+      focusFirstInvalidControl();
+      return false;
+    }
+    draft.setShowErrors(false);
     setPhase("confirm");
     return true;
-  }, [errors]);
+  }, [draft, selectedWindow, windowBindingMode]);
 
-  const editWindow = useCallback((mode?: ProxyMode) => {
-    if (mode) setProxy((p) => ({ ...p, mode }));
-    setPhase("window");
-  }, []);
+  const editWindow = useCallback(
+    (mode?: ProxyMode) => {
+      if (mode) {
+        setWindowBindingModeState("new");
+        draft.setProxy((p) => ({ ...p, mode }));
+      }
+      setPhase("window");
+    },
+    [draft],
+  );
 
   const launch = useCallback(
     async (id: string) => {
@@ -210,6 +177,7 @@ export function useAddAccountFlow() {
       setLaunchError(null);
       try {
         putAccount(await api.launchBrowser(id));
+        void refreshWindowStatuses();
         setPhase("waiting");
       } catch (error) {
         setLaunchError(errorMessage(error));
@@ -218,57 +186,88 @@ export function useAddAccountFlow() {
         setSubmitting(false);
       }
     },
-    [putAccount],
+    [putAccount, refreshWindowStatuses],
   );
 
   /** 添加账号: save (create or update) then open the linked browser. */
   const submit = useCallback(async () => {
     if (!accountName.trim()) {
-      setShowErrors(true);
+      draft.setShowErrors(true);
+      focusFirstInvalidControl();
+      return;
+    }
+    if (windowBindingMode === "existing" && !selectedWindow) {
+      setSubmitError("所选浏览器窗口已不可用，请返回上一步重新选择。");
       return;
     }
     setSubmitting(true);
     setSubmitError(null);
-    const input = {
-      name: accountName.trim(),
-      proxy: toProxyConfig(proxy),
-      browser: { ...browser, name: browser.name.trim(), startupUrls: parseUrls(startupUrlsText) },
-      runtime,
-    };
+    const input =
+      windowBindingMode === "existing" && selectedWindow
+        ? {
+            name: accountName.trim(),
+            proxy: selectedWindow.proxy,
+            browser: selectedWindow.profile,
+            runtime,
+            existingWindowId: selectedWindow.id,
+          }
+        : {
+            name: accountName.trim(),
+            proxy: toProxyConfig(draft.proxy),
+            browser: {
+              ...draft.browser,
+              name: draft.browser.name.trim(),
+              startupUrls: parseUrls(draft.startupUrlsText),
+              disableIpv6: draft.browser.disableIpv6 ?? true,
+            },
+            runtime,
+          };
     try {
       const account = accountId ? await api.updateAccount(accountId, input) : await api.createAccount(input);
       putAccount(account);
       setAccountId(account.id);
+      await refresh();
       await launch(account.id);
     } catch (error) {
       setSubmitError(errorMessage(error));
       setSubmitting(false);
     }
-  }, [accountId, accountName, browser, launch, proxy, putAccount, runtime, startupUrlsText]);
+  }, [accountId, accountName, draft, launch, putAccount, refresh, runtime, selectedWindow, windowBindingMode]);
 
   return {
     phase,
     isEditing: Boolean(editingAccount),
+    editingAccountId: editingAccount?.id ?? null,
     editingSource: editingAccount?.source ?? "local",
-    proxies,
-    proxy,
-    setProxy,
-    updateCustom,
-    applyPaste,
-    browser,
-    setBrowser,
+    windows,
+    accounts,
+    windowStatuses,
+    selectableWindows,
+    windowBindingMode,
+    setWindowBindingMode,
+    selectedWindowId,
+    setSelectedWindowId,
+    selectedWindow,
+    existingWindowError,
+    proxies: draft.proxies,
+    proxy: draft.proxy,
+    setProxy: draft.setProxy,
+    updateCustom: draft.updateCustom,
+    applyPaste: draft.applyPaste,
+    browser: draft.browser,
+    setBrowser: draft.setBrowser,
     runtime,
     updateRuntime,
-    startupUrlsText,
-    setStartupUrlsText,
+    startupUrlsText: draft.startupUrlsText,
+    setStartupUrlsText: draft.setStartupUrlsText,
     accountName,
     setAccountName,
-    accountNameError: showErrors && !accountName.trim() ? "请填写账号名称" : undefined,
-    errors: visibleErrors,
-    test,
-    runTest,
-    refresh,
-    refreshIp,
+    accountNameError: draft.showErrors && !accountName.trim() ? "请填写账号名称" : undefined,
+    errors: draft.errors,
+    test: draft.test,
+    runTest: draft.runTest,
+    refresh: draft.refresh,
+    refreshIp: draft.refreshIp,
     goConfirm,
     editWindow,
     submit,

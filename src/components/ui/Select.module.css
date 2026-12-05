@@ -41,7 +41,14 @@
 .trigger:focus-visible,
 .trigger[data-popup-open] {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px rgba(242, 165, 65, 0.12);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+@media (forced-colors: active) {
+  .trigger:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }
 
 .trigger[data-disabled] {
@@ -110,6 +117,21 @@
 .popup[data-ending-style] {
   opacity: 0;
   transform: scale(0.97) translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup {
+    transition: opacity 10ms linear;
+  }
+
+  .popup[data-starting-style],
+  .popup[data-ending-style] {
+    transform: none;
+  }
+
+  .chevron {
+    transition: none;
+  }
 }
 
 .list {

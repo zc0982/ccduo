@@ -59,7 +59,8 @@ export function defaultBrowserProfile(name: string): BrowserProfile {
     osVersion: "host",
     engine: "chrome",
     engineVersion: "installed",
-    userAgent: userAgentFor(os, "chrome"),
+    // Empty UA lets the installed Chrome/Firefox send its authentic UA matching real TLS & Sec-CH-UA.
+    userAgent: "",
     startupUrls: ["https://claude.ai/"],
     language: "ip",
     uiLanguage: "ip",
@@ -67,8 +68,20 @@ export function defaultBrowserProfile(name: string): BrowserProfile {
     geoPrompt: "block",
     geolocation: "ip",
     sound: true,
+    disableIpv6: true,
   };
 }
+
+export const SS_CIPHERS = [
+  { value: "aes-256-gcm", label: "aes-256-gcm" },
+  { value: "aes-128-gcm", label: "aes-128-gcm" },
+  { value: "chacha20-ietf-poly1305", label: "chacha20-ietf-poly1305" },
+  { value: "2022-blake3-aes-128-gcm", label: "2022-blake3-aes-128-gcm" },
+  { value: "2022-blake3-aes-256-gcm", label: "2022-blake3-aes-256-gcm" },
+  { value: "2022-blake3-chacha20-poly1305", label: "2022-blake3-chacha20-poly1305" },
+] as const;
+
+export const DEFAULT_SS_CIPHER = "aes-256-gcm";
 
 export function emptyCustomProxy(): CustomProxy {
   return {
@@ -77,6 +90,7 @@ export function emptyCustomProxy(): CustomProxy {
     port: null,
     username: "",
     password: "",
+    cipher: "",
     ipVersion: "ipv4",
     refreshUrl: "",
     checker: "ip2location",
@@ -114,6 +128,7 @@ export function defaultProviderRuntime(patch?: Partial<ProviderRuntime>): Provid
     effort: null,
     fastMode: false,
     injectProxyEnv: true,
+    injectBrowserEnv: true,
     extraEnv: {},
     workspaceMode: "sharedAssets",
     externalConfig: false,

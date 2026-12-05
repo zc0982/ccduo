@@ -1,6 +1,7 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, type ReactNode } from "react";
 import { PanelLeftOpen } from "lucide-react";
 import { Link } from "react-router-dom";
+import { Wordmark } from "@/components/brand/Wordmark";
 import { Tooltip } from "@/components/ui";
 import { isTauri } from "@/lib/api";
 import { cx } from "@/lib/cx";
@@ -24,29 +25,46 @@ export interface PageProps {
   className?: string;
 }
 
+export function formatDocumentTitle(title: ReactNode, crumbs: readonly Crumb[]): string {
+  if (typeof title === "string" && title.trim()) {
+    return `${title.trim()} · CCDuo`;
+  }
+  const last = crumbs.at(-1)?.label?.trim();
+  return last ? `${last} · CCDuo` : "CCDuo";
+}
+
 /** Page frame: top bar with breadcrumbs, page header, scrollable body and footer bar. */
 export function Page({ crumbs, title, subtitle, actions, footer, children, className }: PageProps) {
   const { open, toggleSidebar } = useSidebar();
   const needsMacTrafficInset = !open && isTauri && hostOs() === "macos";
   const shortcut = sidebarShortcutLabel();
 
+  useEffect(() => {
+    document.title = formatDocumentTitle(title, crumbs);
+  }, [title, crumbs]);
+
   return (
     <div className={styles.frame}>
-      <header className={cx(styles.topbar, needsMacTrafficInset && styles.topbarMacInset)}>
+      <header className={cx(styles.topbar, !open && styles.topbarCollapsed, needsMacTrafficInset && styles.topbarMacInset)}>
         <div className={styles.topbarLeft}>
           {!open && (
             <>
-              <Tooltip content="展开侧边栏" shortcut={shortcut} side="bottom">
-                <button
-                  type="button"
-                  data-sidebar-trigger="topbar"
-                  className={styles.expandBtn}
-                  onClick={toggleSidebar}
-                  aria-label="展开侧边栏"
-                >
-                  <PanelLeftOpen size={16} strokeWidth={1.7} aria-hidden />
-                </button>
-              </Tooltip>
+              <div className={styles.topbarBrandGroup}>
+                <Tooltip content="展开侧边栏" shortcut={shortcut} side="bottom">
+                  <button
+                    type="button"
+                    data-sidebar-trigger="topbar"
+                    className={styles.expandBtn}
+                    onClick={toggleSidebar}
+                    aria-label="展开侧边栏"
+                  >
+                    <PanelLeftOpen size={16} strokeWidth={1.7} aria-hidden />
+                  </button>
+                </Tooltip>
+                <Link to="/workspace" className={styles.brandLink} aria-label="CCDuo 首页">
+                  <Wordmark compact />
+                </Link>
+              </div>
               <span className={styles.topbarSep} aria-hidden />
             </>
           )}
