@@ -2,6 +2,7 @@
 //! and workspace summary.
 
 mod browser;
+mod identity;
 mod model;
 mod network;
 mod runtime;
@@ -22,13 +23,13 @@ pub use browser::try_handle_cli_browser_open;
 use browser::{BrowserLaunchHints, LaunchProxyMeta};
 use model::{
     Account, AccountInput, AppSnapshot, BrowserProfile, BrowserWindow, BrowserWindowInput,
-    ConnectionResult, MatchMode, PoolProxy, ProxyConfig, RuntimeLaunchInfo, T3DetectionSummary,
-    T3DiscoveredInstance, T3TypographySettings, WindowCheckReport, WindowExitCheck,
-    WindowRuntimeState, WorkspaceSummary,
+    ConfigBindMode, ConnectionResult, IdentityRefreshResult, MatchMode, PoolProxy, ProxyConfig,
+    RuntimeLaunchInfo, T3DetectionSummary, T3DiscoveredInstance, T3TypographySettings,
+    WindowCheckReport, WindowExitCheck, WindowRuntimeState, WorkspaceSummary,
 };
 use network::ResolvedProxy;
 use ss_bridge::SsBridgeManager;
-use store::Store;
+use store::{AccountProbeStamp, Store};
 
 struct AppState {
     store: Mutex<Store>,
@@ -133,6 +134,68 @@ fn home_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().home_dir().map_err(|e| e.to_string())
 }
 
+async fn sync_all_identities(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+) -> Result<IdentityRefreshResult, String> {
+    let stamped = state.store()?.capture_probe_stamps();
+    let home = home_dir(app).ok();
+    let data_dir = state.data_dir.clone();
+    let probes = blocking(move || {
+        identity::probe_batch(&stamped, |(acc, _)| acc, home.as_deref(), &data_dir)
+            .into_iter()
+            .zip(stamped.into_iter().map(|(_, s)| s))
+            .map(|(probe, stamp)| (stamp, probe))
+            .collect::<Vec<_>>()
+    })
+    .await?;
+
+    let checked = probes.len() as u32;
+    let mut unavailable = 0u32;
+    let mut unavailable_reason: Option<String> = None;
+    for (_, probe) in &probes {
+        if let identity::AccountAuthProbe::Unavailable { reason } = probe {
+            unavailable += 1;
+            if unavailable_reason.is_none() {
+                unavailable_reason = reason.clone();
+            }
+        }
+    }
+
+    let snapshot = {
+        let mut store = state.store()?;
+        let _ = store.apply_identity_probes(&probes)?;
+        store.snapshot()
+    };
+    let active = snapshot
+        .accounts
+        .iter()
+        .filter(|a| a.status == model::AccountStatus::Active)
+        .count() as u32;
+
+    Ok(IdentityRefreshResult {
+        snapshot,
+        checked,
+        active,
+        unavailable,
+        unavailable_reason,
+    })
+}
+
+async fn sync_one_identity(
+    id: &str,
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+) -> Result<Account, String> {
+    let (account, stamp) = state.store()?.capture_one_probe_stamp(id)?;
+    let home = home_dir(app).ok();
+    let data_dir = state.data_dir.clone();
+    let probe = blocking(move || identity::probe_account(&account, home.as_deref(), &data_dir)).await?;
+    let mut store = state.store()?;
+    let _ = store.apply_identity_probes(&[(stamp, probe)])?;
+    Ok(store.account(id)?.clone())
+}
+
 async fn run_proxy_check(
     proxy: &ProxyConfig,
     proxies: &[PoolProxy],
@@ -179,8 +242,16 @@ async fn run_proxy_check(
 }
 
 #[tauri::command]
-fn get_snapshot(state: State<'_, AppState>) -> Result<AppSnapshot, String> {
-    Ok(state.store()?.snapshot())
+async fn get_snapshot(app: AppHandle, state: State<'_, AppState>) -> Result<AppSnapshot, String> {
+    Ok(sync_all_identities(&app, &state).await?.snapshot)
+}
+
+#[tauri::command]
+async fn refresh_accounts_identity(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<IdentityRefreshResult, String> {
+    sync_all_identities(&app, &state).await
 }
 
 #[tauri::command]
@@ -203,7 +274,7 @@ async fn create_account(
             .await?;
         }
     }
-    Ok(account)
+    sync_one_identity(&account.id, &app, &state).await
 }
 
 #[tauri::command]
@@ -227,7 +298,7 @@ async fn update_account(
             .await?;
         }
     }
-    Ok(account)
+    sync_one_identity(&account.id, &app, &state).await
 }
 
 #[tauri::command]
@@ -671,7 +742,8 @@ async fn import_t3_instances(
         .into_iter()
         .filter(|inst| want.contains(&inst.instance_id))
         .collect();
-    state.store()?.import_t3_instances(&selected, home.as_deref())
+    state.store()?.import_t3_instances(&selected, home.as_deref())?;
+    Ok(sync_all_identities(&app, &state).await?.snapshot)
 }
 
 #[tauri::command]
@@ -681,15 +753,20 @@ async fn get_runtime_launch_info(
     state: State<'_, AppState>,
 ) -> Result<RuntimeLaunchInfo, String> {
     let home = home_dir(&app)?;
-    let (rt, account, raw_proxy, linked_window) = {
+    let (rt, account, stamp, raw_proxy, linked_window) = {
         let mut store = state.store()?;
         let rt = store.ensure_runtime(&id, &home, &state.data_dir)?;
         let account = store.account(&id)?.clone();
+        let stamp = AccountProbeStamp::from_account(&account);
         let proxies = store.snapshot().proxies;
         let raw_proxy = network::resolve(account.proxy.as_ref(), &proxies)?;
         let linked = store.window_for_account(&id).cloned();
-        (rt, account, raw_proxy, linked)
+        (rt, account, stamp, raw_proxy, linked)
     };
+
+    if rt.config_bind_mode == Some(ConfigBindMode::UnverifiedExternal) {
+        return Err("该 T3 Code 实例未声明独立配置目录或使用了外部认证配置，请先在账号设置中完善配置后再生成启动命令".into());
+    }
 
     let bound_profile = linked_window
         .as_ref()
@@ -724,13 +801,37 @@ async fn get_runtime_launch_info(
     };
 
     let data_dir = state.data_dir.clone();
-    blocking(move || {
+    let probe_data_dir = data_dir.clone();
+    let account_id = id.clone();
+    let (mut info, probe) = blocking(move || {
         let link_outcomes = runtime::prepare_instance_dir(
             &home,
             Path::new(&rt.config_dir),
             rt.workspace_mode,
             rt.external_config,
         )?;
+        let probe = identity::probe_account(&account, Some(&home), &probe_data_dir);
+        let bind_mode = rt.config_bind_mode.unwrap_or_else(|| {
+            if account_id == store::DEFAULT_ACCOUNT_ID {
+                ConfigBindMode::AutoHostDefault
+            } else if account.source == model::AccountSource::T3Code && rt.config_dir.trim().is_empty() {
+                ConfigBindMode::DefaultUnset
+            } else {
+                ConfigBindMode::ExplicitPath
+            }
+        });
+        let include_config_dir = match bind_mode {
+            ConfigBindMode::DefaultUnset => false,
+            ConfigBindMode::AutoHostDefault => match &probe {
+                identity::AccountAuthProbe::LoggedIn { identity } => identity.explicit_default_slot,
+                identity::AccountAuthProbe::NotLoggedIn => false,
+                identity::AccountAuthProbe::Unavailable { .. } => account
+                    .identity
+                    .as_ref()
+                    .is_some_and(|i| i.explicit_default_slot),
+            },
+            ConfigBindMode::ExplicitPath | ConfigBindMode::UnverifiedExternal => true,
+        };
         let binary = runtime::detect_claude_binary(&rt.binary_path);
 
         let browser_launcher = if rt.inject_browser_env {
@@ -751,22 +852,24 @@ async fn get_runtime_launch_info(
 
         let settings_browser_override =
             runtime::detect_settings_browser_override(&home, Path::new(&rt.config_dir));
-        let env = runtime::build_env_map(
+        let env = runtime::build_env_map_with_options(
             &rt,
             &rt.config_dir,
             effective_proxy.as_ref(),
             browser_launcher.as_ref(),
+            include_config_dir,
         );
+        let unset_keys = runtime::compute_launch_unset_keys(&env, include_config_dir);
         let proxy_applied = rt.inject_proxy_env && effective_proxy.is_some();
         let browser_applied = rt.inject_browser_env && browser_launcher.is_some();
         let bound_browser_name = bound_profile.as_ref().map(|p| p.name.clone());
         let bound_browser_engine = bound_profile.as_ref().map(|p| p.engine);
         let env_keys = env.keys().cloned().collect();
-        let posix_command = runtime::format_cli_command(model::ShellKind::Posix, &binary, &env, &rt);
-        let powershell_command = runtime::format_cli_command(model::ShellKind::PowerShell, &binary, &env, &rt);
-        let cmd_command = runtime::format_cli_command(model::ShellKind::Cmd, &binary, &env, &rt);
+        let posix_command = runtime::format_cli_command_with_unsets(model::ShellKind::Posix, &binary, &env, &unset_keys, &rt);
+        let powershell_command = runtime::format_cli_command_with_unsets(model::ShellKind::PowerShell, &binary, &env, &unset_keys, &rt);
+        let cmd_command = runtime::format_cli_command_with_unsets(model::ShellKind::Cmd, &binary, &env, &unset_keys, &rt);
 
-        Ok(RuntimeLaunchInfo {
+        let info = RuntimeLaunchInfo {
             config_dir: rt.config_dir,
             binary,
             default_shell: runtime::current_default_shell(),
@@ -782,9 +885,19 @@ async fn get_runtime_launch_info(
             bound_browser_engine,
             settings_browser_override,
             link_outcomes,
-        })
+            updated_account: None,
+        };
+        Ok::<(RuntimeLaunchInfo, identity::AccountAuthProbe), String>((info, probe))
     })
-    .await?
+    .await??;
+
+    let updated_account = {
+        let mut store = state.store()?;
+        store.apply_identity_probes(&[(stamp, probe)])?;
+        store.account(&id).ok().cloned()
+    };
+    info.updated_account = updated_account;
+    Ok(info)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -807,6 +920,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            refresh_accounts_identity,
             create_account,
             update_account,
             switch_account,

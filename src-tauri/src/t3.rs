@@ -8,9 +8,18 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::model::{T3DetectionSummary, T3DiscoveredInstance, T3TypographySettings};
-use crate::runtime::clean_path_str;
+use crate::runtime::{clean_path_str, expand_tilde_path, is_host_default_claude_dir};
 
 const CLAUDE_DRIVER: &str = "claudeAgent";
+
+const EXTERNAL_AUTH_CONFIG_KEYS: &[&str] = &[
+    "apiKey",
+    "authToken",
+    "oauthToken",
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "gcpAuthRefresh",
+];
 
 /// Returns candidate T3 Code root directories in priority order (macOS/Linux + Windows fallbacks).
 pub fn candidate_roots(
@@ -69,7 +78,7 @@ pub fn detect(home: Option<&Path>, imported_ids: &HashSet<String>) -> T3Detectio
         };
     };
 
-    let instances = scan_root(&root, imported_ids).unwrap_or_default();
+    let instances = scan_root_with_home(&root, home, imported_ids).unwrap_or_default();
     let total = instances.len() as u32;
     let unimported = instances.iter().filter(|i| !i.already_imported).count() as u32;
 
@@ -86,11 +95,22 @@ pub fn scan(home: Option<&Path>, imported_ids: &HashSet<String>) -> Result<Vec<T
     let Some(root) = find_local_t3_root(home) else {
         return Ok(Vec::new());
     };
-    scan_root(&root, imported_ids)
+    scan_root_with_home(&root, home, imported_ids)
 }
 
 /// Scans a specific T3 Code root directory. Strictly read-only and restricted to non-sensitive keys.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_root(root: &Path, imported_ids: &HashSet<String>) -> Result<Vec<T3DiscoveredInstance>, String> {
+    scan_root_with_home(root, None, imported_ids)
+}
+
+/// Scans a specific T3 Code root directory, expanding `~` and distinguishing explicit `config.homePath`
+/// from default `cache.runtimePaths.homePath` pointing to the host `~/.claude`.
+pub fn scan_root_with_home(
+    root: &Path,
+    home: Option<&Path>,
+    imported_ids: &HashSet<String>,
+) -> Result<Vec<T3DiscoveredInstance>, String> {
     let settings_path = root.join("userdata").join("settings.json");
     let raw = match fs::read_to_string(&settings_path) {
         Ok(text) => text,
@@ -123,14 +143,44 @@ pub fn scan_root(root: &Path, imported_ids: &HashSet<String>) -> Result<Vec<T3Di
             .or_else(|| cache.as_ref().and_then(|c| c.get("enabled").and_then(|v| v.as_bool())))
             .unwrap_or(true);
 
-        let config_dir = non_empty_str(entry.get("configDir"))
+        let config_obj = entry.get("config");
+        let explicit_config_dir = config_obj
+            .and_then(|c| non_empty_str(c.get("homePath")))
+            .or_else(|| config_obj.and_then(|c| non_empty_str(c.get("configDir"))))
+            .or_else(|| config_obj.and_then(|c| non_empty_str(c.get("claudeConfigDir"))))
+            .or_else(|| non_empty_str(entry.get("configDir")))
             .or_else(|| non_empty_str(entry.get("claudeConfigDir")))
             .or_else(|| entry.get("env").and_then(|e| non_empty_str(e.get("CLAUDE_CONFIG_DIR"))))
-            .map(|s| clean_path_str(&s));
+            .or_else(|| {
+                config_obj
+                    .and_then(|c| c.get("env"))
+                    .and_then(|e| non_empty_str(e.get("CLAUDE_CONFIG_DIR")))
+            })
+            .or_else(|| {
+                cache
+                    .as_ref()
+                    .and_then(|c| c.get("runtimePaths"))
+                    .and_then(|rp| non_empty_str(rp.get("shadowHomePath")))
+            })
+            .map(|s| expand_tilde_path(&s, home))
+            .filter(|s| !s.is_empty());
 
-        let binary_path = non_empty_str(entry.get("binaryPath"))
+        let config_dir = explicit_config_dir.or_else(|| {
+            cache
+                .as_ref()
+                .and_then(|c| c.get("runtimePaths"))
+                .and_then(|rp| non_empty_str(rp.get("homePath")))
+                .map(|s| expand_tilde_path(&s, home))
+                .filter(|s| !s.is_empty() && !is_host_default_claude_dir(s, home))
+        });
+
+        let binary_path = config_obj
+            .and_then(|c| non_empty_str(c.get("binaryPath")))
+            .or_else(|| config_obj.and_then(|c| non_empty_str(c.get("claudeBinaryPath"))))
+            .or_else(|| non_empty_str(entry.get("binaryPath")))
             .or_else(|| non_empty_str(entry.get("claudeBinaryPath")))
-            .map(|s| clean_path_str(&s));
+            .map(|s| expand_tilde_path(&s, home))
+            .filter(|s| !s.is_empty());
 
         let installed = cache
             .as_ref()
@@ -140,6 +190,7 @@ pub fn scan_root(root: &Path, imported_ids: &HashSet<String>) -> Result<Vec<T3Di
         let status = cache.as_ref().and_then(|c| non_empty_str(c.get("status")));
         let checked_at = cache.as_ref().and_then(|c| non_empty_str(c.get("checkedAt")));
         let default_model = cache.as_ref().and_then(extract_default_model);
+        let has_external_auth = entry_has_external_auth(entry, config_obj);
 
         results.push(T3DiscoveredInstance {
             instance_id: instance_id.clone(),
@@ -153,6 +204,7 @@ pub fn scan_root(root: &Path, imported_ids: &HashSet<String>) -> Result<Vec<T3Di
             binary_path,
             checked_at,
             already_imported: imported_ids.contains(instance_id),
+            has_external_auth,
         });
     }
 
@@ -220,6 +272,41 @@ fn extract_default_model(cache: &Value) -> Option<String> {
         .or_else(|| models.first().and_then(|m| non_empty_str(m.get("slug"))))
 }
 
+fn value_is_present(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.trim().is_empty(),
+        _ => true,
+    }
+}
+
+fn env_obj_has_external_auth(env_val: Option<&Value>) -> bool {
+    let Some(map) = env_val.and_then(|v| v.as_object()) else {
+        return false;
+    };
+    map.iter()
+        .any(|(k, v)| crate::identity::is_auth_env_key(k) && value_is_present(v))
+}
+
+fn obj_has_external_auth_keys(obj: Option<&Value>) -> bool {
+    let Some(map) = obj.and_then(|v| v.as_object()) else {
+        return false;
+    };
+    EXTERNAL_AUTH_CONFIG_KEYS
+        .iter()
+        .any(|key| map.get(*key).is_some_and(value_is_present))
+}
+
+/// Checks only key presence/non-emptiness for external T3 authentication settings;
+/// never retains, copies, or logs secret values.
+fn entry_has_external_auth(entry: &Value, config_obj: Option<&Value>) -> bool {
+    env_obj_has_external_auth(entry.get("env"))
+        || env_obj_has_external_auth(config_obj.and_then(|c| c.get("env")))
+        || obj_has_external_auth_keys(Some(entry))
+        || obj_has_external_auth_keys(config_obj)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,7 +345,7 @@ mod tests {
         assert!(scan_root(&root, &imported).unwrap().is_empty());
 
         fs::create_dir_all(root.join("userdata")).unwrap();
-        fs::write(root.join("userdata/settings.json"), "{broken json").unwrap();
+        fs::write(root.join("userdata").join("settings.json"), "{broken json").unwrap();
         assert!(scan_root(&root, &imported).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(&root);
@@ -271,7 +358,7 @@ mod tests {
         fs::create_dir_all(root.join("caches")).unwrap();
 
         fs::write(
-            root.join("userdata/settings.json"),
+            root.join("userdata").join("settings.json"),
             r#"{
               "providerInstances": {
                 "antigravity": { "driver": "antigravity", "displayName": "Antigravity", "enabled": true },
@@ -291,7 +378,7 @@ mod tests {
 
         // Cache for claudeAgent with sensitive fields that must never be copied out
         fs::write(
-            root.join("caches/claudeAgent.json"),
+            root.join("caches").join("claudeAgent.json"),
             r#"{
               "displayName": "Claude",
               "installed": true,
@@ -309,7 +396,7 @@ mod tests {
 
         // Stale cache file not in settings.json must NOT be discovered
         fs::write(
-            root.join("caches/claudeAgent_stale.json"),
+            root.join("caches").join("claudeAgent_stale.json"),
             r#"{ "displayName": "Stale", "driver": "claudeAgent" }"#,
         )
         .unwrap();
@@ -348,11 +435,11 @@ mod tests {
         assert_eq!(read_typography_root(&root), T3TypographySettings::default());
 
         fs::create_dir_all(root.join("userdata")).unwrap();
-        fs::write(root.join("userdata/client-settings.json"), "{not valid json").unwrap();
+        fs::write(root.join("userdata").join("client-settings.json"), "{not valid json").unwrap();
         assert_eq!(read_typography_root(&root), T3TypographySettings::default());
 
         fs::write(
-            root.join("userdata/client-settings.json"),
+            root.join("userdata").join("client-settings.json"),
             r#"{
               "fontFamilySans": "IBM Plex Sans, PingFang SC",
               "fontFamilyCode": "JetBrains Mono",
@@ -378,7 +465,7 @@ mod tests {
         );
 
         fs::write(
-            root.join("userdata/client-settings.json"),
+            root.join("userdata").join("client-settings.json"),
             r#"{ "fontSizeInterface": 6, "fontSizeCode": 4 }"#,
         )
         .unwrap();
@@ -386,6 +473,116 @@ mod tests {
         assert_eq!(clamped_low.font_size_interface, 12);
         assert_eq!(clamped_low.font_size_code, 10);
         assert!(clamped_low.font_smoothing);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_root_with_home_parses_official_config_home_path_and_expands_tilde() {
+        let root = temp_dir("official-t3");
+        let home = root.join("alice");
+        fs::create_dir_all(root.join("userdata")).unwrap();
+        fs::create_dir_all(root.join("caches")).unwrap();
+
+        fs::write(
+            root.join("userdata").join("settings.json"),
+            r#"{
+              "providerInstances": {
+                "claudeAgent": { "driver": "claudeAgent", "displayName": "Default T3" },
+                "claudeAgent_work": {
+                  "driver": "claudeAgent",
+                  "displayName": "Work T3",
+                  "config": {
+                    "homePath": "~/.claude-work",
+                    "binaryPath": "~/.local/bin/claude"
+                  }
+                },
+                "claudeAgent_explicit_default": {
+                  "driver": "claudeAgent",
+                  "displayName": "Explicit Host Slot",
+                  "config": { "homePath": "~/.claude" }
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+
+        // Cache reports host ~/.claude as runtimePaths.homePath for default instance; must stay None
+        // so CCDuo knows the user did NOT explicitly bind CLAUDE_CONFIG_DIR=~/.claude.
+        fs::write(
+            root.join("caches").join("claudeAgent.json"),
+            serde_json::json!({
+                "status": "ready",
+                "runtimePaths": {
+                    "homePath": home.join(".claude").to_string_lossy(),
+                    "shadowHomePath": null
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let items = scan_root_with_home(&root, Some(&home), &HashSet::new()).unwrap();
+        assert_eq!(items.len(), 3);
+
+        let def = items.iter().find(|i| i.instance_id == "claudeAgent").unwrap();
+        assert_eq!(def.config_dir, None);
+
+        let exp = items.iter().find(|i| i.instance_id == "claudeAgent_explicit_default").unwrap();
+        assert_eq!(exp.config_dir.as_deref(), Some(crate::runtime::clean_path_string(&home.join(".claude")).as_str()));
+
+        let work = items.iter().find(|i| i.instance_id == "claudeAgent_work").unwrap();
+        assert_eq!(work.config_dir.as_deref(), Some(crate::runtime::clean_path_string(&home.join(".claude-work")).as_str()));
+        assert_eq!(
+            work.binary_path.as_deref(),
+            Some(crate::runtime::clean_path_string(&home.join(".local").join("bin").join("claude")).as_str())
+        );
+        assert!(!work.has_external_auth);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_root_marks_external_auth_keys_without_copying_values() {
+        let root = temp_dir("ext-auth");
+        fs::create_dir_all(root.join("userdata")).unwrap();
+        fs::write(
+            root.join("userdata").join("settings.json"),
+            r#"{
+              "providerInstances": {
+                "claudeAgent": {
+                  "driver": "claudeAgent",
+                  "displayName": "Env Keyed",
+                  "config": {
+                    "env": { "ANTHROPIC_API_KEY": "redacted-test-placeholder" }
+                  }
+                },
+                "claudeAgent_helper": {
+                  "driver": "claudeAgent",
+                  "displayName": "Helper Instance",
+                  "config": {
+                    "homePath": "~/.claude-helper",
+                    "apiKeyHelper": "/bin/helper"
+                  }
+                },
+                "claudeAgent_clean": {
+                  "driver": "claudeAgent",
+                  "displayName": "Clean Instance",
+                  "config": {
+                    "env": { "ANTHROPIC_API_KEY": "  ", "HTTP_PROXY": "http://127.0.0.1:7890" },
+                    "apiKey": null
+                  }
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let items = scan_root(&root, &HashSet::new()).unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().find(|i| i.instance_id == "claudeAgent").unwrap().has_external_auth);
+        assert!(items.iter().find(|i| i.instance_id == "claudeAgent_helper").unwrap().has_external_auth);
+        assert!(!items.iter().find(|i| i.instance_id == "claudeAgent_clean").unwrap().has_external_auth);
 
         let _ = fs::remove_dir_all(&root);
     }

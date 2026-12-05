@@ -11,6 +11,7 @@ import type {
   BrowserWindowInput,
   ConnectionResult,
   EnvironmentCheckItem,
+  IdentityRefreshResult,
   ProxyConfig,
   RuntimeLaunchInfo,
   T3DetectionSummary,
@@ -36,6 +37,7 @@ const mockT3Instances: Omit<T3DiscoveredInstance, "alreadyImported">[] = [
     configDir: null,
     binaryPath: null,
     checkedAt: "2026-12-04T00:56:46.364Z",
+    hasExternalAuth: false,
   },
   {
     instanceId: "claudeAgent_2",
@@ -48,6 +50,7 @@ const mockT3Instances: Omit<T3DiscoveredInstance, "alreadyImported">[] = [
     configDir: "/Users/demo/.claude-work",
     binaryPath: null,
     checkedAt: "2026-12-04T00:49:41.540Z",
+    hasExternalAuth: false,
   },
 ];
 
@@ -62,11 +65,21 @@ const state: AppSnapshot = {
       id: "default",
       name: "默认账号",
       source: "local",
-      identity: null,
+      identity: {
+        label: "demo · demo@example.com",
+        email: "demo@example.com",
+        plan: "Claude Pro",
+        authMethod: "claude.ai",
+        explicitDefaultSlot: false,
+      },
       proxy: null,
       browser: null,
-      runtime: defaultProviderRuntime({ configDir: "/Users/demo/.claude", externalConfig: true }),
-      status: "empty",
+      runtime: defaultProviderRuntime({
+        configDir: "/Users/demo/.claude",
+        externalConfig: true,
+        configBindMode: "autoHostDefault",
+      }),
+      status: "active",
       createdAt: 0,
     },
     {
@@ -511,6 +524,17 @@ function resolveProxyUrl(proxy: ProxyConfig | null): { url: string; localSocks5U
 
 function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
   const rt = account.runtime ?? defaultProviderRuntime();
+  const bindMode =
+    rt.configBindMode ??
+    (account.id === "default"
+      ? "autoHostDefault"
+      : account.source === "t3Code" && !rt.configDir.trim()
+        ? "defaultUnset"
+        : "explicitPath");
+  if (bindMode === "unverifiedExternal") {
+    throw "该 T3 Code 实例未声明独立配置目录或使用了外部认证配置，请先在账号设置中完善配置后再生成启动命令";
+  }
+
   const linkedWindow = state.windows.find((w) => w.accountId === account.id) ?? null;
   const boundProfile = linkedWindow?.profile ?? account.browser;
   const profileKey = linkedWindow?.profileKey ?? account.id;
@@ -522,6 +546,12 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
   const winConfigDir = configDir.startsWith("/Users/demo/")
     ? configDir.replace("/Users/demo/", "C:\\Users\\demo\\").replaceAll("/", "\\")
     : configDir;
+  const includeConfigDir =
+    bindMode === "defaultUnset"
+      ? false
+      : bindMode === "autoHostDefault"
+        ? Boolean(account.identity?.explicitDefaultSlot)
+        : true;
   const binary = rt.binaryPath || "claude";
   const resolvedProxy = rt.injectProxyEnv ? resolveProxyUrl(account.proxy) : null;
   const proxyUrl = resolvedProxy?.url ?? null;
@@ -533,10 +563,32 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
   const effortFlag = rt.effort ? ` --effort ${rt.effort}` : "";
   const cmdModelFlag = rt.defaultModel ? ` --model "${rt.defaultModel}"` : "";
 
+  const scrubbedAuthKeys = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+  ];
+  const presentExtraKeysUpper = new Set(
+    Object.keys(rt.extraEnv ?? {}).map((k) => k.trim().toUpperCase()),
+  );
+  const unsetKeys = [
+    ...(!includeConfigDir ? ["CLAUDE_CONFIG_DIR"] : []),
+    ...scrubbedAuthKeys.filter((k) => !presentExtraKeysUpper.has(k)),
+  ];
+
   const noProxy = "localhost,127.0.0.1,::1";
-  const posixEnv = [
+  const posixEnvParts = [
     ...(injectBrowser ? [`BROWSER='${posixBrowser}'`] : []),
-    `CLAUDE_CONFIG_DIR='${configDir}'`,
+    ...(includeConfigDir ? [`CLAUDE_CONFIG_DIR='${configDir}'`] : []),
     ...(proxyUrl
       ? [
           `HTTP_PROXY='${proxyUrl}'`,
@@ -548,10 +600,17 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
           `no_proxy='${noProxy}'`,
         ]
       : []),
-  ].join(" ");
-  const psEnv = [
+  ];
+  const posixCmdParts = [
+    ...(unsetKeys.length ? [`env ${unsetKeys.map((k) => `-u ${k}`).join(" ")}`] : []),
+    ...posixEnvParts,
+    `${binary}${modelFlag}${effortFlag}`,
+  ];
+
+  const psStatements = [
+    ...unsetKeys.map((k) => `Remove-Item Env:${k} -ErrorAction SilentlyContinue`),
     ...(injectBrowser ? [`$env:BROWSER='${winBrowserExe}'`, `$env:CCDUO_BROWSER_LAUNCH_FILE='${winBrowserCfg}'`] : []),
-    `$env:CLAUDE_CONFIG_DIR='${winConfigDir}'`,
+    ...(includeConfigDir ? [`$env:CLAUDE_CONFIG_DIR='${winConfigDir}'`] : []),
     ...(proxyUrl
       ? [
           `$env:HTTP_PROXY='${proxyUrl}'`,
@@ -560,10 +619,13 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
           `$env:NO_PROXY='${noProxy}'`,
         ]
       : []),
-  ].join("; ");
-  const cmdEnv = [
+    `${binary}${modelFlag}${effortFlag}`,
+  ];
+
+  const cmdStatements = [
+    ...unsetKeys.map((k) => `set "${k}="`),
     ...(injectBrowser ? [`set "BROWSER=${winBrowserExe}"`, `set "CCDUO_BROWSER_LAUNCH_FILE=${winBrowserCfg}"`] : []),
-    `set "CLAUDE_CONFIG_DIR=${winConfigDir}"`,
+    ...(includeConfigDir ? [`set "CLAUDE_CONFIG_DIR=${winConfigDir}"`] : []),
     ...(proxyUrl
       ? [
           `set "HTTP_PROXY=${proxyUrl}"`,
@@ -572,18 +634,19 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
           `set "NO_PROXY=${noProxy}"`,
         ]
       : []),
-  ].join(" && ");
+    `${binary}${cmdModelFlag}${effortFlag}`,
+  ];
 
   const isWinHost = hostOs() === "windows";
   return {
     configDir,
     binary,
     defaultShell: isWinHost ? "powerShell" : "posix",
-    posixCommand: `${posixEnv} ${binary}${modelFlag}${effortFlag}`,
-    powershellCommand: `${psEnv}; ${binary}${modelFlag}${effortFlag}`,
-    cmdCommand: `${cmdEnv} && ${binary}${cmdModelFlag}${effortFlag}`,
+    posixCommand: posixCmdParts.join(" "),
+    powershellCommand: psStatements.join("; "),
+    cmdCommand: cmdStatements.join(" && "),
     envKeys: [
-      "CLAUDE_CONFIG_DIR",
+      ...(includeConfigDir ? ["CLAUDE_CONFIG_DIR"] : []),
       ...(injectBrowser ? ["BROWSER"] : []),
       ...(proxyUrl ? ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"] : []),
     ],
@@ -604,6 +667,7 @@ function mockRuntimeLaunchInfo(account: Account): RuntimeLaunchInfo {
           { name: "settings.json", kind: "file", status: isWinHost ? "hardlinked" : "linked", detail: null },
           { name: "CLAUDE.md", kind: "file", status: "missingSource", detail: null },
         ],
+    updatedAccount: clone(account),
   };
 }
 
@@ -667,6 +731,16 @@ export async function mockBackend(command: string, args: Record<string, unknown>
   switch (command) {
     case "get_snapshot":
       return clone(state);
+    case "refresh_accounts_identity": {
+      const active = state.accounts.filter((a) => a.status === "active").length;
+      return {
+        snapshot: clone(state),
+        checked: state.accounts.length,
+        active,
+        unavailable: 0,
+        unavailableReason: null,
+      } satisfies IdentityRefreshResult;
+    }
     case "create_account":
       return clone(upsert(`acc-${Date.now().toString(36)}`, args.input as AccountInput));
     case "update_account":
@@ -887,21 +961,41 @@ export async function mockBackend(command: string, args: Record<string, unknown>
         if (!want.has(inst.instanceId) || imported.has(inst.instanceId)) continue;
         imported.add(inst.instanceId);
         const ready = inst.status === "ready";
+        const isPrimaryDefault = inst.instanceId === "claudeAgent";
+        const configBindMode = inst.hasExternalAuth
+          ? "unverifiedExternal"
+          : inst.configDir
+            ? "explicitPath"
+            : isPrimaryDefault
+              ? "defaultUnset"
+              : "unverifiedExternal";
         state.accounts.push({
           id: `acc-${inst.instanceId}`,
           name: inst.displayName,
           source: "t3Code",
-          identity: ready ? { label: `T3 · ${inst.instanceId}` } : null,
+          identity:
+            configBindMode === "unverifiedExternal"
+              ? null
+              : isPrimaryDefault && ready
+                ? {
+                    label: "demo · demo@example.com",
+                    email: "demo@example.com",
+                    plan: "Claude Pro",
+                    authMethod: "claude.ai",
+                    explicitDefaultSlot: false,
+                  }
+                : null,
           proxy: { mode: "system", custom: null, poolProxyId: null },
           browser: null,
           runtime: defaultProviderRuntime({
             t3InstanceId: inst.instanceId,
-            configDir: inst.configDir ?? "/Users/demo/.claude",
+            configDir: inst.configDir ?? (isPrimaryDefault && !inst.hasExternalAuth ? "/Users/demo/.claude" : ""),
             binaryPath: inst.binaryPath ?? "",
             defaultModel: inst.defaultModel ?? "",
             externalConfig: true,
+            configBindMode,
           }),
-          status: ready ? "active" : "empty",
+          status: isPrimaryDefault && configBindMode !== "unverifiedExternal" && ready ? "active" : "empty",
           createdAt: Date.now(),
         });
       }

@@ -4,6 +4,7 @@ import type {
   AppSnapshot,
   BrowserWindowInput,
   ConnectionResult,
+  IdentityRefreshResult,
   ProxyConfig,
   RuntimeLaunchInfo,
   T3DetectionSummary,
@@ -26,6 +27,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export const api = {
   snapshot: () => call<AppSnapshot>("get_snapshot"),
+  refreshAccountsIdentity: () => call<IdentityRefreshResult>("refresh_accounts_identity"),
   createAccount: (input: AccountInput) => call<Account>("create_account", { input }),
   updateAccount: (id: string, input: AccountInput) => call<Account>("update_account", { id, input }),
   switchAccount: (id: string) => call<AppSnapshot>("switch_account", { id }),

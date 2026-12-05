@@ -14,7 +14,52 @@ use crate::network::ResolvedProxy;
 const SHARED_DIRS: &[&str] = &["skills", "commands", "plugins", "projects"];
 const SHARED_FILES: &[&str] = &["settings.json", "CLAUDE.md"];
 
-const PROTECTED_ENV_KEYS: &[&str] = &["PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "HOME", "USERPROFILE"];
+const PROTECTED_ENV_KEYS: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "HOME",
+    "USERPROFILE",
+    "CLAUDE_CONFIG_DIR",
+    CLI_BROWSER_LAUNCH_FILE_ENV,
+];
+
+const OS_PROTECTED_ENV_KEYS: &[&str] = &["PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "HOME", "USERPROFILE"];
+
+pub const AUTH_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_PROFILE",
+];
+
+pub const SCRUBBED_CLAUDE_ENV_KEYS: &[&str] = &[
+    "CLAUDE_CONFIG_DIR",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+];
+
+pub fn is_auth_env_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    AUTH_ENV_KEYS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(trimmed))
+}
 
 /// Strips Windows `\\?\` extended-length path prefixes so external CLIs (Node/Claude) handle paths cleanly.
 pub fn clean_path_str(raw: &str) -> String {
@@ -29,6 +74,50 @@ pub fn clean_path_str(raw: &str) -> String {
 
 pub fn clean_path_string(path: &Path) -> String {
     clean_path_str(&path.to_string_lossy())
+}
+
+/// Expands leading `~`, `~/`, or `~\` against `home` and strips Windows `\\?\` prefixes.
+pub fn expand_tilde_path(raw: &str, home: Option<&Path>) -> String {
+    let cleaned = clean_path_str(raw.trim());
+    if cleaned == "~" {
+        return home.map(clean_path_string).unwrap_or(cleaned);
+    }
+    if let Some(rest) = cleaned.strip_prefix("~/").or_else(|| cleaned.strip_prefix(r"~\")) {
+        if let Some(h) = home {
+            let mut out = h.to_path_buf();
+            for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+                out.push(part);
+            }
+            return clean_path_string(&out);
+        }
+    }
+    cleaned
+}
+
+fn normalize_compare_path(raw: &str, is_windows: bool) -> String {
+    let cleaned = clean_path_str(raw.trim());
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    if is_windows {
+        let s = cleaned.replace('/', "\\").to_ascii_lowercase();
+        if s.len() > 3 || (s.len() > 1 && !s.ends_with(":\\")) {
+            s.trim_end_matches('\\').to_string()
+        } else {
+            s
+        }
+    } else if cleaned == "/" {
+        "/".to_string()
+    } else {
+        cleaned.trim_end_matches('/').to_string()
+    }
+}
+
+/// Compares two paths cleanly across platforms (normalizing `\\?\`, `/` vs `\` and case on Windows).
+pub fn same_clean_path_with_os(a: &str, b: &str, is_windows: bool) -> bool {
+    let na = normalize_compare_path(a, is_windows);
+    let nb = normalize_compare_path(b, is_windows);
+    !na.is_empty() && na == nb
 }
 
 pub fn default_instance_dir(data_dir: &Path, account_id: &str) -> PathBuf {
@@ -107,7 +196,26 @@ pub fn prepare_instance_dir(
 }
 
 fn same_clean_path(a: &Path, b: &Path) -> bool {
-    clean_path_string(a) == clean_path_string(b)
+    same_clean_path_with_os(
+        &a.to_string_lossy(),
+        &b.to_string_lossy(),
+        cfg!(target_os = "windows"),
+    )
+}
+
+pub fn is_host_default_claude_dir(config_dir: &str, home: Option<&Path>) -> bool {
+    let Some(h) = home else {
+        return false;
+    };
+    let expanded = expand_tilde_path(config_dir, Some(h));
+    if expanded.is_empty() {
+        return false;
+    }
+    same_clean_path_with_os(
+        &expanded,
+        &h.join(".claude").to_string_lossy(),
+        cfg!(target_os = "windows"),
+    )
 }
 
 fn link_asset(src: &Path, dst: &Path, name: &str, is_dir: bool) -> AssetLinkOutcome {
@@ -285,6 +393,71 @@ pub fn is_link_or_reparse_point(path: &Path) -> bool {
     }
 }
 
+fn common_cli_dirs(
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+    local_appdata: Option<&Path>,
+    is_windows: bool,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+
+    if is_windows {
+        if let Some(ad) = appdata {
+            push_unique(ad.join("npm"));
+        }
+        if let Some(lad) = local_appdata {
+            push_unique(lad.join("pnpm"));
+        }
+        if let Some(h) = home {
+            push_unique(h.join(".local").join("bin"));
+            push_unique(h.join(".bun").join("bin"));
+            push_unique(h.join(".volta").join("bin"));
+        }
+    } else {
+        if let Some(h) = home {
+            push_unique(h.join(".local").join("bin"));
+        }
+        push_unique(PathBuf::from("/opt/homebrew/bin"));
+        push_unique(PathBuf::from("/usr/local/bin"));
+        if let Some(h) = home {
+            push_unique(h.join(".npm-global").join("bin"));
+            push_unique(h.join("Library").join("pnpm"));
+            push_unique(h.join(".local").join("share").join("pnpm"));
+            push_unique(h.join(".bun").join("bin"));
+            push_unique(h.join(".volta").join("bin"));
+        }
+    }
+    dirs
+}
+
+/// Appends common user-level CLI directories to `PATH` without duplicates so GUI launches can
+/// locate `claude` and wrapper runtimes (`node`, `pnpm`, `bun`, `volta`).
+pub fn augmented_path_env(
+    path_env: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+    local_appdata: Option<&Path>,
+    is_windows: bool,
+) -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = path_env
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+
+    for dir in common_cli_dirs(home, appdata, local_appdata, is_windows) {
+        if !dirs.contains(&dir) && std::env::join_paths([&dir]).is_ok() {
+            dirs.push(dir);
+        }
+    }
+
+    std::env::join_paths(dirs)
+        .unwrap_or_else(|_| path_env.map(std::ffi::OsString::from).unwrap_or_default())
+}
+
 pub fn detect_claude_binary(custom: &str) -> String {
     let trimmed = custom.trim();
     if !trimmed.is_empty() {
@@ -295,18 +468,31 @@ pub fn detect_claude_binary(custom: &str) -> String {
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-    detect_claude_binary_with(
+    let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    detect_claude_binary_in(
         path_env.as_deref(),
         home.as_deref(),
         appdata.as_deref(),
+        local_appdata.as_deref(),
         cfg!(target_os = "windows"),
     )
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn detect_claude_binary_with(
     path_env: Option<&std::ffi::OsStr>,
     home: Option<&Path>,
     appdata: Option<&Path>,
+    is_windows: bool,
+) -> String {
+    detect_claude_binary_in(path_env, home, appdata, None, is_windows)
+}
+
+fn detect_claude_binary_in(
+    path_env: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+    local_appdata: Option<&Path>,
     is_windows: bool,
 ) -> String {
     let mut candidates = Vec::new();
@@ -324,19 +510,10 @@ fn detect_claude_binary_with(
         }
     }
 
-    if is_windows {
-        if let Some(ad) = appdata {
-            candidates.push(ad.join("npm").join("claude.cmd"));
+    for dir in common_cli_dirs(home, appdata, local_appdata, is_windows) {
+        for name in names {
+            candidates.push(dir.join(name));
         }
-        if let Some(h) = home {
-            candidates.push(h.join(".local").join("bin").join("claude.exe"));
-        }
-    } else {
-        if let Some(h) = home {
-            candidates.push(h.join(".local").join("bin").join("claude"));
-        }
-        candidates.push(PathBuf::from("/opt/homebrew/bin/claude"));
-        candidates.push(PathBuf::from("/usr/local/bin/claude"));
     }
 
     for candidate in candidates {
@@ -354,6 +531,39 @@ pub fn is_valid_env_key(key: &str) -> bool {
 
 fn is_protected_env_key(key: &str) -> bool {
     PROTECTED_ENV_KEYS.iter().any(|p| p.eq_ignore_ascii_case(key))
+}
+
+fn is_os_protected_env_key(key: &str) -> bool {
+    OS_PROTECTED_ENV_KEYS.iter().any(|p| p.eq_ignore_ascii_case(key))
+}
+
+pub fn is_valid_non_protected_env_key(key: &str) -> bool {
+    is_valid_env_key(key) && !is_protected_env_key(key)
+}
+
+fn remove_case_insensitive_keys(env: &mut BTreeMap<String, String>, keys: &[&str]) {
+    env.retain(|existing, _| !keys.iter().any(|k| existing.eq_ignore_ascii_case(k)));
+}
+
+/// Computes Claude env vars that copied launch commands must explicitly unset so pre-existing
+/// shell exports from another account do not bleed into this account.
+pub fn compute_launch_unset_keys(
+    env: &BTreeMap<String, String>,
+    include_config_dir: bool,
+) -> Vec<&'static str> {
+    let mut unsets = Vec::new();
+    if !include_config_dir {
+        unsets.push("CLAUDE_CONFIG_DIR");
+    }
+    for &key in SCRUBBED_CLAUDE_ENV_KEYS {
+        if key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR") {
+            continue;
+        }
+        if !env.keys().any(|k| k.eq_ignore_ascii_case(key)) {
+            unsets.push(key);
+        }
+    }
+    unsets
 }
 
 /// Inspects `<config_dir>/settings.json` (and `~/.claude/settings.json` when using the default
@@ -380,46 +590,68 @@ pub fn detect_settings_browser_override(home: &Path, config_dir: &Path) -> Optio
 }
 
 /// Builds the isolated environment variables for launching Claude CLI under an account identity.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_env_map(
     runtime: &ProviderRuntime,
     resolved_config_dir: &str,
     proxy: Option<&ResolvedProxy>,
     browser_launcher: Option<&CliBrowserLauncher>,
 ) -> BTreeMap<String, String> {
+    build_env_map_with_options(runtime, resolved_config_dir, proxy, browser_launcher, true)
+}
+
+/// Builds the environment variables for launching Claude CLI, optionally omitting `CLAUDE_CONFIG_DIR`
+/// (and always ignoring any `CLAUDE_CONFIG_DIR` override smuggled via `extra_env`).
+pub fn build_env_map_with_options(
+    runtime: &ProviderRuntime,
+    resolved_config_dir: &str,
+    proxy: Option<&ResolvedProxy>,
+    browser_launcher: Option<&CliBrowserLauncher>,
+    include_config_dir: bool,
+) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     for (k, v) in &runtime.extra_env {
         let key = k.trim();
-        if is_valid_env_key(key) && !is_protected_env_key(key) {
+        if is_valid_non_protected_env_key(key) {
+            remove_case_insensitive_keys(&mut env, &[key]);
             env.insert(key.to_string(), v.clone());
         }
     }
 
-    let clean_dir = clean_path_str(resolved_config_dir.trim());
-    if !clean_dir.is_empty() {
-        env.insert("CLAUDE_CONFIG_DIR".to_string(), clean_dir);
+    if include_config_dir {
+        remove_case_insensitive_keys(&mut env, &["CLAUDE_CONFIG_DIR"]);
+        let clean_dir = clean_path_str(resolved_config_dir.trim());
+        if !clean_dir.is_empty() {
+            env.insert("CLAUDE_CONFIG_DIR".to_string(), clean_dir);
+        }
     }
 
     if runtime.inject_proxy_env {
         if let Some(p) = proxy {
             let url = p.env_url();
+            // Keep localhost / loopback traffic direct for local dev servers and OAuth callbacks
+            // unless the user explicitly supplied a custom NO_PROXY / no_proxy in extra_env.
+            const DEFAULT_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+            let custom_no_proxy = env
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"))
+                .map(|(_, v)| v.clone());
+            let no_proxy_val = custom_no_proxy.unwrap_or_else(|| DEFAULT_NO_PROXY.to_string());
+            remove_case_insensitive_keys(&mut env, &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]);
             env.insert("HTTP_PROXY".to_string(), url.clone());
             env.insert("HTTPS_PROXY".to_string(), url.clone());
             env.insert("ALL_PROXY".to_string(), url.clone());
             // Also override lowercase vars so pre-existing POSIX shell exports don't take precedence.
             env.insert("http_proxy".to_string(), url.clone());
             env.insert("https_proxy".to_string(), url);
-            // Keep localhost / loopback traffic direct for local dev servers and OAuth callbacks
-            // unless the user explicitly supplied a custom NO_PROXY / no_proxy in extra_env.
-            const DEFAULT_NO_PROXY: &str = "localhost,127.0.0.1,::1";
-            env.entry("NO_PROXY".to_string())
-                .or_insert_with(|| DEFAULT_NO_PROXY.to_string());
-            env.entry("no_proxy".to_string())
-                .or_insert_with(|| DEFAULT_NO_PROXY.to_string());
+            env.insert("NO_PROXY".to_string(), no_proxy_val.clone());
+            env.insert("no_proxy".to_string(), no_proxy_val);
         }
     }
 
     if runtime.inject_browser_env {
         if let Some(launcher) = browser_launcher {
+            remove_case_insensitive_keys(&mut env, &["BROWSER", CLI_BROWSER_LAUNCH_FILE_ENV]);
             env.insert("BROWSER".to_string(), launcher.browser_env.clone());
             if let Some(cfg_file) = &launcher.config_file_env {
                 env.insert(CLI_BROWSER_LAUNCH_FILE_ENV.to_string(), cfg_file.clone());
@@ -471,21 +703,68 @@ fn cli_args(runtime: &ProviderRuntime) -> Vec<String> {
 }
 
 /// Formats a ready-to-copy CLI launch command for POSIX shells, PowerShell, or Windows CMD.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn format_cli_command(
     shell: ShellKind,
     binary: &str,
     env: &BTreeMap<String, String>,
     runtime: &ProviderRuntime,
 ) -> String {
+    format_cli_command_with_unsets(shell, binary, env, &[], runtime)
+}
+
+/// Formats a ready-to-copy CLI launch command, explicitly unsetting `unset_keys` in the command
+/// invocation so pre-existing terminal environment variables (e.g., `CLAUDE_CONFIG_DIR`) cannot bleed in.
+pub fn format_cli_command_with_unsets(
+    shell: ShellKind,
+    binary: &str,
+    env: &BTreeMap<String, String>,
+    unset_keys: &[&str],
+    runtime: &ProviderRuntime,
+) -> String {
     let bin = if binary.trim().is_empty() { "claude" } else { binary.trim() };
     let args = cli_args(runtime);
 
+    let mut clean_unsets: Vec<&str> = Vec::new();
+    for raw_key in unset_keys {
+        let key = raw_key.trim();
+        if is_valid_env_key(key)
+            && !is_os_protected_env_key(key)
+            && !env.keys().any(|ek| ek.eq_ignore_ascii_case(key))
+            && !clean_unsets.iter().any(|existing| existing.eq_ignore_ascii_case(key))
+        {
+            clean_unsets.push(key);
+        }
+    }
+
+    let win_env_entries: Vec<(&str, &str)> = {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut out = Vec::new();
+        for (k, v) in env {
+            if !seen.iter().any(|existing| existing.eq_ignore_ascii_case(k)) {
+                seen.push(k.as_str());
+                out.push((k.as_str(), v.as_str()));
+            }
+        }
+        out
+    };
+
     match shell {
         ShellKind::Posix => {
-            let mut parts: Vec<String> = env
-                .iter()
-                .map(|(k, v)| format!("{k}={}", quote_posix_value(v)))
-                .collect();
+            let mut parts: Vec<String> = Vec::new();
+            if !clean_unsets.is_empty() {
+                parts.push("env".to_string());
+                for k in &clean_unsets {
+                    parts.push("-u".to_string());
+                    parts.push(k.to_string());
+                }
+            }
+            for (k, v) in env {
+                parts.push(format!("{k}={}", quote_posix_value(v)));
+            }
+            if !clean_unsets.is_empty() && bin.contains('=') {
+                parts.push("--".to_string());
+            }
             parts.push(quote_posix(bin));
             for arg in args {
                 parts.push(quote_posix(&arg));
@@ -493,10 +772,22 @@ pub fn format_cli_command(
             parts.join(" ")
         }
         ShellKind::PowerShell => {
-            let mut statements: Vec<String> = env
+            let mut statements: Vec<String> = clean_unsets
                 .iter()
-                .map(|(k, v)| format!("$env:{k}={}", quote_powershell(v)))
+                .map(|k| {
+                    if is_bare_token(k) {
+                        format!("Remove-Item Env:{k} -ErrorAction SilentlyContinue")
+                    } else {
+                        format!(
+                            "Remove-Item {} -ErrorAction SilentlyContinue",
+                            quote_powershell(&format!("Env:{k}"))
+                        )
+                    }
+                })
                 .collect();
+            for (k, v) in &win_env_entries {
+                statements.push(format!("$env:{k}={}", quote_powershell(v)));
+            }
             let inv = if is_bare_token(bin) {
                 bin.to_string()
             } else {
@@ -510,10 +801,13 @@ pub fn format_cli_command(
             statements.join("; ")
         }
         ShellKind::Cmd => {
-            let mut statements: Vec<String> = env
+            let mut statements: Vec<String> = clean_unsets
                 .iter()
-                .map(|(k, v)| format!("set \"{k}={}\"", quote_cmd_value(v)))
+                .map(|k| format!("set \"{k}=\""))
                 .collect();
+            for (k, v) in &win_env_entries {
+                statements.push(format!("set \"{k}={}\"", quote_cmd_value(v)));
+            }
             let mut cmd_parts = vec![if is_bare_token(bin) {
                 bin.to_string()
             } else {
@@ -784,5 +1078,140 @@ mod tests {
         assert!(marker.is_file(), "shared ~/.claude assets must stay intact");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn expands_tilde_compares_windows_paths_and_scrubs_config_dir_in_commands() {
+        let home = PathBuf::from("/Users/alice");
+        assert_eq!(
+            expand_tilde_path("~/.claude-work", Some(&home)),
+            clean_path_string(&home.join(".claude-work"))
+        );
+        assert_eq!(expand_tilde_path("~", Some(&home)), clean_path_string(&home));
+        assert!(same_clean_path_with_os(
+            "C:/Users/Alice/.claude/",
+            r"\\?\C:\Users\alice\.claude",
+            true
+        ));
+        assert!(is_host_default_claude_dir("~/.claude/", Some(&home)));
+        assert!(!is_host_default_claude_dir("~/.claude-work", Some(&home)));
+
+        let mut rt = ProviderRuntime::default();
+        rt.extra_env.insert("CLAUDE_CONFIG_DIR".into(), "/tmp/smuggled".into());
+        rt.extra_env.insert("HTTP_PROXY".into(), "http://127.0.0.1:7890".into());
+
+        let env_omitted = build_env_map_with_options(&rt, "/Users/alice/.claude", None, None, false);
+        assert!(!env_omitted.contains_key("CLAUDE_CONFIG_DIR"));
+        assert_eq!(env_omitted.get("HTTP_PROXY").map(String::as_str), Some("http://127.0.0.1:7890"));
+
+        assert_eq!(
+            format_cli_command_with_unsets(
+                ShellKind::Posix,
+                "claude",
+                &env_omitted,
+                &["CLAUDE_CONFIG_DIR"],
+                &rt
+            ),
+            "env -u CLAUDE_CONFIG_DIR HTTP_PROXY='http://127.0.0.1:7890' claude"
+        );
+        assert_eq!(
+            format_cli_command_with_unsets(
+                ShellKind::PowerShell,
+                "claude",
+                &env_omitted,
+                &["CLAUDE_CONFIG_DIR"],
+                &rt
+            ),
+            "Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue; $env:HTTP_PROXY='http://127.0.0.1:7890'; claude"
+        );
+        assert_eq!(
+            format_cli_command_with_unsets(
+                ShellKind::Cmd,
+                "claude",
+                &env_omitted,
+                &["CLAUDE_CONFIG_DIR"],
+                &rt
+            ),
+            "set \"CLAUDE_CONFIG_DIR=\" && set \"HTTP_PROXY=http://127.0.0.1:7890\" && claude"
+        );
+    }
+
+    #[test]
+    fn augmented_path_and_cli_detection_cover_macos_linux_and_windows_pnpm() {
+        let root = temp_dir("cli-dirs");
+        let home = root.join("home");
+        fs::create_dir_all(home.join(".local").join("share").join("pnpm")).unwrap();
+        let linux_pnpm_cli = home.join(".local").join("share").join("pnpm").join("claude");
+        fs::write(&linux_pnpm_cli, "#!/bin/sh\n").unwrap();
+
+        let detected = detect_claude_binary_in(None, Some(&home), None, None, false);
+        assert_eq!(detected, clean_path_string(&linux_pnpm_cli));
+
+        let aug = augmented_path_env(None, Some(&home), None, None, false);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&aug).collect();
+        assert!(dirs.contains(&home.join("Library").join("pnpm")));
+        assert!(dirs.contains(&home.join(".local").join("share").join("pnpm")));
+        assert!(dirs.contains(&home.join(".bun").join("bin")));
+        assert!(dirs.contains(&home.join(".volta").join("bin")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protected_env_precedence_and_launch_unsets_across_shells() {
+        let mut rt = ProviderRuntime::default();
+        rt.extra_env.insert("browser".into(), "/bad/lowercase-browser".into());
+        rt.extra_env.insert("https_proxy".into(), "http://bad:9999".into());
+        rt.extra_env.insert("ccduo_browser_launch_file".into(), "/bad/file".into());
+        rt.extra_env.insert("CLAUDE_CONFIG_DIR".into(), "/bad/dir".into());
+
+        let proxy = ResolvedProxy::local_ss_bridge(51234);
+        let launcher = CliBrowserLauncher {
+            browser_env: "/good/launcher.sh".into(),
+            config_file_env: Some("/good/launch.json".into()),
+        };
+
+        let env = build_env_map_with_options(&rt, "/Users/alice/.claude", Some(&proxy), Some(&launcher), true);
+        assert_eq!(env.get("BROWSER").map(String::as_str), Some("/good/launcher.sh"));
+        assert!(!env.contains_key("browser"));
+        assert_eq!(env.get(CLI_BROWSER_LAUNCH_FILE_ENV).map(String::as_str), Some("/good/launch.json"));
+        assert!(!env.contains_key("ccduo_browser_launch_file"));
+        assert_eq!(env.get("HTTPS_PROXY").map(String::as_str), Some("http://127.0.0.1:51234"));
+        assert_eq!(env.get("https_proxy").map(String::as_str), Some("http://127.0.0.1:51234"));
+        assert_eq!(env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/Users/alice/.claude"));
+
+        // Without configured auth vars, compute_launch_unset_keys scrubs inherited Claude auth keys.
+        let unsets_default = compute_launch_unset_keys(&env, true);
+        assert!(!unsets_default.contains(&"CLAUDE_CONFIG_DIR"));
+        assert!(unsets_default.contains(&"ANTHROPIC_API_KEY"));
+        assert!(unsets_default.contains(&"CLAUDE_CODE_USE_FOUNDRY"));
+        assert!(unsets_default.contains(&"ANTHROPIC_PROFILE"));
+
+        // When ANTHROPIC_API_KEY is configured in extra_env, keep it (do not unset case-insensitively).
+        rt.extra_env.insert("anthropic_api_key".into(), "configured".into());
+        let env_with_key = build_env_map_with_options(&rt, "/Users/alice/.claude", Some(&proxy), Some(&launcher), false);
+        let unsets_with_key = compute_launch_unset_keys(&env_with_key, false);
+        assert_eq!(unsets_with_key[0], "CLAUDE_CONFIG_DIR");
+        assert!(!unsets_with_key.contains(&"ANTHROPIC_API_KEY"));
+        assert!(unsets_with_key.contains(&"ANTHROPIC_AUTH_TOKEN"));
+
+        let posix = format_cli_command_with_unsets(ShellKind::Posix, "claude", &env_with_key, &unsets_with_key, &rt);
+        assert!(posix.contains("env -u CLAUDE_CONFIG_DIR"));
+        assert!(posix.contains("-u ANTHROPIC_AUTH_TOKEN"));
+        assert!(!posix.contains("-u ANTHROPIC_API_KEY"));
+        assert!(posix.contains("anthropic_api_key='configured'"));
+
+        let ps = format_cli_command_with_unsets(ShellKind::PowerShell, "claude", &env_with_key, &unsets_with_key, &rt);
+        assert!(ps.contains("Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue"));
+        assert!(ps.contains("Remove-Item Env:ANTHROPIC_AUTH_TOKEN -ErrorAction SilentlyContinue"));
+        assert!(!ps.contains("Remove-Item Env:ANTHROPIC_API_KEY"));
+        // Windows dedups HTTP_PROXY / http_proxy case-insensitively
+        assert_eq!(ps.matches("$env:HTTP_PROXY=").count(), 1);
+        assert!(!ps.contains("$env:http_proxy="));
+
+        let cmd = format_cli_command_with_unsets(ShellKind::Cmd, "claude", &env_with_key, &unsets_with_key, &rt);
+        assert!(cmd.contains("set \"CLAUDE_CONFIG_DIR=\""));
+        assert!(cmd.contains("set \"ANTHROPIC_AUTH_TOKEN=\""));
+        assert!(!cmd.contains("set \"ANTHROPIC_API_KEY=\""));
     }
 }
