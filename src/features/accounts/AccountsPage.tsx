@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, CircleSlash, Folder, Plus, ScanSearch, ShieldCheck, Terminal, UserRound } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Page } from "@/components/layout/Page";
-import { Badge, Button, Card, IconTile, InlineNote } from "@/components/ui";
+import { Badge, Button, Card, Dialog, IconTile, InlineNote, Toggle } from "@/components/ui";
 import { api, errorMessage, isTauri } from "@/lib/api";
 import { modelLabel } from "@/lib/defaults";
 import { proxyLabel } from "@/lib/proxy";
@@ -31,6 +31,13 @@ export function AccountsPage() {
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeLaunchInfo | null>(null);
   const [runtimeLoading, setRuntimeLoading] = useState(false);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const runtimeSeqRef = useRef(0);
+  const runtimeTargetIdRef = useRef<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
+  const [removeRuntimeData, setRemoveRuntimeData] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const refreshDetection = useCallback(async () => {
     try {
@@ -81,25 +88,35 @@ export function AccountsPage() {
   };
 
   const loadRuntimeInfo = useCallback(async (accountId: string) => {
+    const seq = ++runtimeSeqRef.current;
+    runtimeTargetIdRef.current = accountId;
     setRuntimeTargetId(accountId);
+    setRuntimeInfo(null);
     setRuntimeLoading(true);
     setRuntimeError(null);
     try {
       const info = await api.getRuntimeLaunchInfo(accountId);
+      if (seq !== runtimeSeqRef.current || runtimeTargetIdRef.current !== accountId) return;
       setRuntimeInfo(info);
     } catch (error) {
+      if (seq !== runtimeSeqRef.current || runtimeTargetIdRef.current !== accountId) return;
       setRuntimeError(errorMessage(error));
       setRuntimeInfo(null);
     } finally {
-      setRuntimeLoading(false);
+      if (seq === runtimeSeqRef.current && runtimeTargetIdRef.current === accountId) {
+        setRuntimeLoading(false);
+      }
     }
   }, []);
 
   const inspectRuntime = (account: Account) => {
     if (runtimeTargetId === account.id) {
+      runtimeSeqRef.current += 1;
+      runtimeTargetIdRef.current = null;
       setRuntimeTargetId(null);
       setRuntimeInfo(null);
       setRuntimeError(null);
+      setRuntimeLoading(false);
       return;
     }
     void loadRuntimeInfo(account.id);
@@ -114,6 +131,38 @@ export function AccountsPage() {
       setActionError(errorMessage(error));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const requestDelete = (account: Account) => {
+    setDeleteError(null);
+    setRemoveRuntimeData(false);
+    setDeleteTarget(account);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    const canRemoveRuntime = target.id !== "default" && !target.runtime?.externalConfig;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const next = await api.deleteAccount(target.id, canRemoveRuntime && removeRuntimeData);
+      setSnapshot(next);
+      if (runtimeTargetIdRef.current === target.id) {
+        runtimeSeqRef.current += 1;
+        runtimeTargetIdRef.current = null;
+        setRuntimeTargetId(null);
+        setRuntimeInfo(null);
+        setRuntimeError(null);
+        setRuntimeLoading(false);
+      }
+      setDeleteTarget(null);
+      void refreshDetection();
+    } catch (error) {
+      setDeleteError(errorMessage(error));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -137,6 +186,13 @@ export function AccountsPage() {
 
   const accounts = snapshot?.accounts ?? [];
   const runtimeTarget = accounts.find((a) => a.id === runtimeTargetId) ?? null;
+  const deleteLinkedWindow = deleteTarget
+    ? (snapshot?.windows ?? []).find((w) => w.accountId === deleteTarget.id) ?? null
+    : null;
+  const deleteIsCurrent = deleteTarget ? deleteTarget.id === snapshot?.currentAccountId : false;
+  const deleteIsManagedLocal = Boolean(
+    deleteTarget && deleteTarget.id !== "default" && !deleteTarget.runtime?.externalConfig,
+  );
 
   return (
     <Page
@@ -261,14 +317,17 @@ export function AccountsPage() {
       )}
       <AccountTable
         accounts={accounts}
+        windows={snapshot?.windows ?? []}
         proxies={snapshot?.proxies ?? []}
         currentId={snapshot?.currentAccountId ?? ""}
         busyId={busyId}
         activeRuntimeId={runtimeTargetId}
         loading={!snapshot && !loadError}
         onSwitch={(id) => void switchTo(id)}
+        onDelete={requestDelete}
         onInspectRuntime={inspectRuntime}
         onLinkWindow={(id) => navigate(`/accounts/new?accountId=${encodeURIComponent(id)}`)}
+        onOpenWindow={(windowId) => navigate(`/windows/${encodeURIComponent(windowId)}/settings`)}
       />
 
       {runtimeTarget && (
@@ -279,9 +338,12 @@ export function AccountsPage() {
           error={runtimeError}
           onRefresh={() => void loadRuntimeInfo(runtimeTarget.id)}
           onClose={() => {
+            runtimeSeqRef.current += 1;
+            runtimeTargetIdRef.current = null;
             setRuntimeTargetId(null);
             setRuntimeInfo(null);
             setRuntimeError(null);
+            setRuntimeLoading(false);
           }}
         />
       )}
@@ -311,6 +373,65 @@ export function AccountsPage() {
       <InlineNote icon={<ShieldCheck size={20} strokeWidth={1.6} />} className={styles.note}>
         每个账号的浏览器 Profile、代理出口与 CLAUDE_CONFIG_DIR 凭据相互隔离，个人工作区资产跨实例共享。
       </InlineNote>
+
+      <Dialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+        title={deleteTarget ? `删除账号「${deleteTarget.name}」？` : "删除账号"}
+        description={
+          deleteTarget?.source === "t3Code"
+            ? "仅从 CCDuo 列表中移除，不会删除 T3 Code 本身的实例和配置，之后可随时重新扫描导入。"
+            : "删除后将从账号列表中移除，共享的技能、插件和项目记录会继续保留。"
+        }
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              autoFocus
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeleteError(null);
+              }}
+              disabled={deleting}
+            >
+              取消
+            </Button>
+            <Button variant="danger" loading={deleting} onClick={() => void confirmDelete()}>
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.dialogBody}>
+          {deleteIsCurrent && (
+            <InlineNote tone="accent">当前正在使用此账号，删除后会自动切回「默认账号」。</InlineNote>
+          )}
+          {deleteLinkedWindow && (
+            <InlineNote tone="muted">
+              已关联的浏览器窗口「{deleteLinkedWindow.profile.name}」不会被删除，只会解除与该账号的绑定。
+            </InlineNote>
+          )}
+          {deleteIsManagedLocal && (
+            <div className={styles.dialogToggle}>
+              <div className={styles.dialogToggleText}>
+                <span className={styles.dialogToggleTitle}>同时清理该账号的独立登录配置</span>
+                <span className={styles.dialogToggleHint}>只删除本账号独立的登录文件，不影响共享工作区内容</span>
+              </div>
+              <Toggle
+                checked={removeRuntimeData}
+                onChange={setRemoveRuntimeData}
+                aria-label="同时清理该账号的独立登录配置"
+              />
+            </div>
+          )}
+          {deleteError && <InlineNote tone="danger">{deleteError}</InlineNote>}
+        </div>
+      </Dialog>
     </Page>
   );
 }

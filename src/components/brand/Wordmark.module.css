@@ -34,6 +34,7 @@
   gap: 4px;
   min-width: 0;
   font-size: var(--text-body);
+  font-weight: var(--weight-medium);
   line-height: 1;
   letter-spacing: -0.025em;
   white-space: nowrap;
@@ -45,6 +46,7 @@
   font-weight: var(--weight-bold);
   color: var(--color-text);
   letter-spacing: -0.03em;
+  text-box: trim-both cap alphabetic;
 }
 
 .compactSecondary {
@@ -54,4 +56,12 @@
   font-family: var(--font-sans);
   font-weight: var(--weight-medium);
   color: var(--color-text-muted);
+  text-box: trim-both cap alphabetic;
+}
+
+@supports (text-box: trim-both cap alphabetic) {
+  .compactPrimary,
+  .compactSecondary {
+    padding-block: 4px;
+  }
 }

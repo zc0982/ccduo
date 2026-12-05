@@ -2,12 +2,15 @@ import type {
   Account,
   AccountInput,
   AppSnapshot,
+  BrowserWindowInput,
   ConnectionResult,
   ProxyConfig,
   RuntimeLaunchInfo,
   T3DetectionSummary,
   T3DiscoveredInstance,
   T3TypographySettings,
+  WindowCheckReport,
+  WindowRuntimeState,
   WorkspaceSummary,
 } from "./types";
 import { mockBackend } from "./mock";
@@ -26,8 +29,19 @@ export const api = {
   createAccount: (input: AccountInput) => call<Account>("create_account", { input }),
   updateAccount: (id: string, input: AccountInput) => call<Account>("update_account", { id, input }),
   switchAccount: (id: string) => call<AppSnapshot>("switch_account", { id }),
+  deleteAccount: (id: string, removeRuntimeData = false) =>
+    call<AppSnapshot>("delete_account", { id, removeRuntimeData }),
   /** Opens the account's browser window at its startup URLs. Rejects with a readable message. */
   launchBrowser: (id: string) => call<Account>("launch_browser", { id }),
+  createWindow: (input: BrowserWindowInput) => call<AppSnapshot>("create_window", { input }),
+  updateWindow: (id: string, input: BrowserWindowInput) => call<AppSnapshot>("update_window", { id, input }),
+  deleteWindow: (id: string, removeProfileData: boolean) =>
+    call<AppSnapshot>("delete_window", { id, removeProfileData }),
+  windowStatuses: () => call<WindowRuntimeState[]>("get_window_statuses"),
+  launchWindow: (id: string) => call<WindowRuntimeState>("launch_window", { id }),
+  stopWindow: (id: string) => call<WindowRuntimeState>("stop_window", { id }),
+  checkWindow: (id: string) => call<WindowCheckReport>("check_window", { id }),
+  openWindowProfileDir: (id: string) => call<void>("open_window_profile_dir", { id }),
   testConnection: (proxy: ProxyConfig) => call<ConnectionResult>("test_connection", { proxy }),
   /** Calls a dynamic proxy's refresh URL to rotate its exit IP; resolves with a status line. */
   refreshProxyIp: (url: string) => call<string>("refresh_proxy_ip", { url }),

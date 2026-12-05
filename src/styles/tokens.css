@@ -15,7 +15,9 @@
   --color-raised-hover: #2b2e37;
   --color-raised-pressed: #1e2026;
   --color-border: rgba(255, 255, 255, 0.075);        /* hairlines, card strokes */
-  --color-border-strong: rgba(255, 255, 255, 0.13); /* control strokes: buttons, fields, segmented */
+  --color-border-strong: rgba(255, 255, 255, 0.18); /* control strokes: buttons, fields, segmented */
+  --color-scrollbar-thumb: rgba(255, 255, 255, 0.34);
+  --color-scrollbar-thumb-hover: rgba(255, 255, 255, 0.48);
   --color-logo-plate: #17181c;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.22);
 
@@ -36,7 +38,7 @@
   --color-danger-soft: #33221e;
   --color-neutral-soft: #2c2d35;
 
-  --color-focus-ring: rgba(242, 165, 65, 0.45);
+  --color-focus-ring: rgba(242, 165, 65, 0.72);
   --color-overlay-hover: rgba(244, 239, 230, 0.06);
   --color-overlay-press: rgba(244, 239, 230, 0.09);
 
@@ -89,7 +91,7 @@
   --radius-pill: 999px;
 
   /* ── Sizing ─────────────────────────────────── */
-  --sidebar-width: 180px;
+  --sidebar-width: 208px;
   --topbar-height: 56px;
   --content-gutter: 32px;
   --control-height: 38px;
@@ -102,4 +104,12 @@
   --duration-fast: 120ms;
   --duration-base: 180ms;
   --duration-slow: 320ms;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --color-border: rgba(255, 255, 255, 0.24);
+    --color-border-strong: rgba(255, 255, 255, 0.42);
+    --color-focus-ring: #f2a541;
+  }
 }

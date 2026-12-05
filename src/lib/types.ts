@@ -1,7 +1,7 @@
 /** Mirrors the serde models in `src-tauri/src/model.rs` (camelCase). */
 
 export type ProxyMode = "system" | "custom" | "pool";
-export type ProxyProtocol = "socks5" | "http" | "https";
+export type ProxyProtocol = "socks5" | "http" | "https" | "ss";
 export type IpVersion = "ipv4" | "ipv6";
 export type IpChecker = "ip2location" | "ipinfo" | "ipapi";
 
@@ -11,6 +11,7 @@ export interface CustomProxy {
   port: number | null;
   username: string;
   password: string;
+  cipher?: string;
   ipVersion: IpVersion;
   refreshUrl: string;
   checker: IpChecker;
@@ -30,6 +31,7 @@ export interface PoolProxy {
   protocol: ProxyProtocol;
   host: string;
   port: number;
+  cipher?: string;
 }
 
 export type BrowserOs = "macos" | "windows" | "linux";
@@ -51,6 +53,7 @@ export interface BrowserProfile {
   geoPrompt: GeoPrompt;
   geolocation: MatchMode;
   sound: boolean;
+  disableIpv6?: boolean;
 }
 
 export type AccountStatus = "empty" | "pendingLogin" | "active";
@@ -70,6 +73,7 @@ export interface ProviderRuntime {
   effort: string | null;
   fastMode: boolean;
   injectProxyEnv: boolean;
+  injectBrowserEnv?: boolean;
   extraEnv: Record<string, string>;
   workspaceMode: WorkspaceLinkMode;
   externalConfig: boolean;
@@ -92,12 +96,82 @@ export interface AccountInput {
   proxy: ProxyConfig;
   browser: BrowserProfile;
   runtime?: ProviderRuntime | null;
+  /** Bind this account to an existing BrowserWindow instead of creating a new one. */
+  existingWindowId?: string | null;
+}
+
+export type WindowRunStatus = "running" | "stopped";
+
+export type AuditStatus = "pass" | "warn" | "fail";
+
+export interface EnvironmentCheckItem {
+  key: string;
+  title: string;
+  status: AuditStatus;
+  summary: string;
+  detail: string;
+}
+
+export interface WindowExitCheck {
+  ok: boolean;
+  exitIp: string | null;
+  exitIpv6?: string | null;
+  ipv6Checked?: boolean;
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  timezone: string | null;
+  latencyMs: number | null;
+  message: string;
+  checkedAt: number;
+}
+
+export interface BrowserWindow {
+  id: string;
+  code: string;
+  group: string;
+  accountId: string | null;
+  profileKey: string;
+  proxy: ProxyConfig;
+  profile: BrowserProfile;
+  lastCheck: WindowExitCheck | null;
+  createdAt: number;
+  lastLaunchedAt: number | null;
+}
+
+export interface BrowserWindowInput {
+  group: string;
+  accountId: string | null;
+  proxy: ProxyConfig;
+  profile: BrowserProfile;
+}
+
+export interface WindowRuntimeState {
+  windowId: string;
+  status: WindowRunStatus;
+  pid: number | null;
+  profileDir: string;
+  profileExists: boolean;
+  profileSizeBytes: number;
+  browserInstalled: boolean;
+  browserPath: string | null;
+  localSocks5Url?: string | null;
+  activeProxyLabel?: string | null;
+  proxyRestartRequired?: boolean;
+  audit?: EnvironmentCheckItem[];
+}
+
+export interface WindowCheckReport {
+  windowId: string;
+  runtime: WindowRuntimeState;
+  exitCheck: WindowExitCheck;
 }
 
 export interface AppSnapshot {
   accounts: Account[];
   currentAccountId: string;
   proxies: PoolProxy[];
+  windows: BrowserWindow[];
 }
 
 export interface ConnectionResult {
@@ -105,8 +179,14 @@ export interface ConnectionResult {
   latencyMs: number | null;
   /** Exit IP reported by the checker service, when reachable. */
   exitIp: string | null;
+  exitIpv6?: string | null;
+  ipv6Checked?: boolean;
   country: string | null;
+  region?: string | null;
+  city?: string | null;
+  timezone?: string | null;
   message: string;
+  localSocks5Url?: string | null;
 }
 
 export interface WorkspaceSummary {
@@ -159,6 +239,12 @@ export interface RuntimeLaunchInfo {
   cmdCommand: string;
   envKeys: string[];
   proxyApplied: boolean;
+  localSocks5Url?: string | null;
+  localHttpUrl?: string | null;
+  browserApplied?: boolean;
+  boundBrowserName?: string | null;
+  boundBrowserEngine?: BrowserEngine | null;
+  settingsBrowserOverride?: string | null;
   linkOutcomes: AssetLinkOutcome[];
 }
 

@@ -132,10 +132,10 @@ export function DesignSystemPage() {
           <CardHeader title="表单" />
           <div className={styles.form}>
             <FormRow label="浏览器名称" hint="* 系统自动生成窗口名称，也可手动修改。">
-              {(id) => <TextInput id={id} defaultValue="20261028-01" />}
+              {(id, describedBy) => <TextInput id={id} aria-describedby={describedBy} defaultValue="20261028-01" />}
             </FormRow>
             <FormRow label="代理主机" error="请填写代理主机">
-              {(id) => <TextInput id={id} placeholder="代理主机" invalid />}
+              {(id, describedBy) => <TextInput id={id} aria-describedby={describedBy} placeholder="代理主机" invalid />}
             </FormRow>
             <FormRow label="代理 IP">
               <Segmented

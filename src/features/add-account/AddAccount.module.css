@@ -8,7 +8,12 @@
   flex-direction: column;
   flex: 1;
   margin-top: 16px;
-  animation: stage-in var(--duration-slow) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage {
+    animation: stage-in var(--duration-slow) var(--ease-out);
+  }
 }
 
 @keyframes stage-in {
@@ -54,9 +59,8 @@
 }
 
 .paste {
-  height: 48px;
   min-height: 48px;
-  padding: 3px 12px;
+  padding: 6px 12px;
   line-height: 20px;
 }
 
@@ -80,7 +84,12 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  animation: stage-in var(--duration-base) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modeBody {
+    animation: stage-in var(--duration-base) var(--ease-out);
+  }
 }
 
 .feature {
@@ -215,7 +224,7 @@
 
 .urls {
   min-height: 48px;
-  max-height: 96px;
+  max-height: 200px;
   padding-top: 8px;
 }
 
@@ -468,4 +477,184 @@
   display: flex;
   gap: 16px;
   margin-top: 14px;
+}
+
+/* ── Step 1 · 选择已有窗口 ────────────────────────── */
+.windowForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.bindingBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.bindingLabel {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+  font-weight: var(--weight-medium);
+}
+
+.bindingHint {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+  line-height: var(--leading-micro);
+}
+
+.existingFieldset {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.existingList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.existingOption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-item);
+  background: var(--color-raised);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.existingOption:hover:not(.existingOptionDisabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-raised-hover);
+}
+
+.existingOptionSelected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.existingOption:has(.existingRadio:focus-visible) {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.existingOptionDisabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.existingRadio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: inherit;
+}
+
+@supports not (accent-color: auto) {
+  .existingRadio {
+    appearance: none;
+    border: 2px solid var(--color-border-strong);
+    border-radius: 50%;
+    background: var(--color-surface);
+  }
+
+  .existingRadio:checked {
+    border-color: var(--color-accent);
+    box-shadow: inset 0 0 0 3px var(--color-surface);
+    background: var(--color-accent);
+  }
+}
+
+.existingOptionBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.existingOptionHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.existingOptionName {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.existingCode {
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+  line-height: var(--leading-micro);
+}
+
+.existingOptionMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+  line-height: var(--leading-micro);
+}
+
+.existingCheck {
+  flex: none;
+  color: var(--color-accent);
+}
+
+.existingEmpty,
+.existingNotice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.existingError {
+  margin-top: 12px;
+}
+
+.previewHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.previewName {
+  font-size: var(--text-subtitle);
+  line-height: var(--leading-subtitle);
+  font-weight: var(--weight-semibold);
+}
+
+.summaryTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

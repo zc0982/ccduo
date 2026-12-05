@@ -15,14 +15,47 @@
   transition: padding-left 200ms var(--ease-out);
 }
 
+.topbarCollapsed {
+  padding-left: 14px;
+}
+
 .topbarMacInset {
-  padding-left: max(82px, calc((100% - 1360px) / 2 + var(--content-gutter)));
+  padding-left: 82px;
 }
 
 .topbarLeft {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+.topbarBrandGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.brandLink {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: var(--radius-field);
+  color: var(--color-text);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.brandLink:hover {
+  background: var(--color-overlay-hover);
+}
+
+.brandLink:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 
 .expandBtn {
@@ -130,7 +163,12 @@ a.crumb:hover {
   max-width: 1360px;
   margin: 0 auto;
   padding: 24px var(--content-gutter) 0;
-  animation: page-in var(--duration-slow) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page {
+    animation: page-in var(--duration-slow) var(--ease-out);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

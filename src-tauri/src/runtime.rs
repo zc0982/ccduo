@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::browser::{CliBrowserLauncher, CLI_BROWSER_LAUNCH_FILE_ENV};
 use crate::model::{AssetLinkOutcome, ProviderRuntime, ShellKind, WorkspaceLinkMode};
 use crate::network::ResolvedProxy;
 
@@ -32,6 +33,40 @@ pub fn clean_path_string(path: &Path) -> String {
 
 pub fn default_instance_dir(data_dir: &Path, account_id: &str) -> PathBuf {
     data_dir.join("instances").join(account_id)
+}
+
+/// Safely removes a CCDuo-managed CLI instance directory (`<data_dir>/instances/<account_id>`).
+/// Unlinks top-level symlinks/junctions first so shared `~/.claude` assets are never touched.
+pub fn remove_instance_dir(data_dir: &Path, account_id: &str) -> Result<(), String> {
+    let trimmed = account_id.trim();
+    if trimmed.is_empty()
+        || trimmed == "default"
+        || trimmed == "."
+        || trimmed == ".."
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("无效的账号配置目录标识".into());
+    }
+
+    let dir = default_instance_dir(data_dir, trimmed);
+    if !dir.exists() {
+        return Ok(());
+    }
+
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                if meta.file_type().is_symlink() {
+                    let _ = fs::remove_file(&path).or_else(|_| fs::remove_dir(&path));
+                }
+            }
+        }
+    }
+
+    fs::remove_dir_all(&dir).map_err(|e| format!("无法删除账号配置目录：{e}"))
 }
 
 pub fn current_default_shell() -> ShellKind {
@@ -321,11 +356,35 @@ fn is_protected_env_key(key: &str) -> bool {
     PROTECTED_ENV_KEYS.iter().any(|p| p.eq_ignore_ascii_case(key))
 }
 
+/// Inspects `<config_dir>/settings.json` (and `~/.claude/settings.json` when using the default
+/// config dir) to detect a top-level `"browser"` override that takes precedence over `BROWSER`.
+pub fn detect_settings_browser_override(home: &Path, config_dir: &Path) -> Option<String> {
+    let mut candidates = vec![config_dir.join("settings.json")];
+    let default_settings = home.join(".claude").join("settings.json");
+    if !same_clean_path(config_dir, &home.join(".claude")) {
+        candidates.push(default_settings);
+    }
+    for path in candidates {
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        if let Some(browser) = val
+            .get("browser")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(browser.to_string());
+        }
+    }
+    None
+}
+
 /// Builds the isolated environment variables for launching Claude CLI under an account identity.
 pub fn build_env_map(
     runtime: &ProviderRuntime,
     resolved_config_dir: &str,
     proxy: Option<&ResolvedProxy>,
+    browser_launcher: Option<&CliBrowserLauncher>,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     for (k, v) in &runtime.extra_env {
@@ -345,7 +404,26 @@ pub fn build_env_map(
             let url = p.env_url();
             env.insert("HTTP_PROXY".to_string(), url.clone());
             env.insert("HTTPS_PROXY".to_string(), url.clone());
-            env.insert("ALL_PROXY".to_string(), url);
+            env.insert("ALL_PROXY".to_string(), url.clone());
+            // Also override lowercase vars so pre-existing POSIX shell exports don't take precedence.
+            env.insert("http_proxy".to_string(), url.clone());
+            env.insert("https_proxy".to_string(), url);
+            // Keep localhost / loopback traffic direct for local dev servers and OAuth callbacks
+            // unless the user explicitly supplied a custom NO_PROXY / no_proxy in extra_env.
+            const DEFAULT_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+            env.entry("NO_PROXY".to_string())
+                .or_insert_with(|| DEFAULT_NO_PROXY.to_string());
+            env.entry("no_proxy".to_string())
+                .or_insert_with(|| DEFAULT_NO_PROXY.to_string());
+        }
+    }
+
+    if runtime.inject_browser_env {
+        if let Some(launcher) = browser_launcher {
+            env.insert("BROWSER".to_string(), launcher.browser_env.clone());
+            if let Some(cfg_file) = &launcher.config_file_env {
+                env.insert(CLI_BROWSER_LAUNCH_FILE_ENV.to_string(), cfg_file.clone());
+            }
         }
     }
 
@@ -545,18 +623,70 @@ mod tests {
             port: 1080,
             username: String::new(),
             password: String::new(),
+            cipher: String::new(),
+            ip_version: crate::model::IpVersion::Ipv4,
+            is_ss_bridge: false,
         };
 
-        let env = build_env_map(&rt, "/tmp/ccduo/acc-1", Some(&proxy));
+        let launcher = CliBrowserLauncher {
+            browser_env: "/tmp/ccduo/launchers/acc-1.sh".into(),
+            config_file_env: None,
+        };
+
+        let env = build_env_map(&rt, "/tmp/ccduo/acc-1", Some(&proxy), Some(&launcher));
         assert!(!env.contains_key("PATH"));
         assert!(!env.contains_key("SystemRoot"));
         assert_eq!(env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some("https://proxy.internal"));
         assert_eq!(env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/tmp/ccduo/acc-1"));
         assert_eq!(env.get("HTTPS_PROXY").map(String::as_str), Some("socks5h://127.0.0.1:1080"));
+        assert_eq!(env.get("https_proxy").map(String::as_str), Some("socks5h://127.0.0.1:1080"));
+        assert_eq!(env.get("NO_PROXY").map(String::as_str), Some("localhost,127.0.0.1,::1"));
+        assert_eq!(env.get("no_proxy").map(String::as_str), Some("localhost,127.0.0.1,::1"));
+        assert_eq!(env.get("BROWSER").map(String::as_str), Some("/tmp/ccduo/launchers/acc-1.sh"));
+
+        // Local SS bridge injects HTTP CONNECT endpoint for Claude CLI
+        let ss_bridged = ResolvedProxy::local_ss_bridge(52000);
+        let env_ss = build_env_map(&rt, "/tmp/ccduo/acc-1", Some(&ss_bridged), Some(&launcher));
+        assert_eq!(env_ss.get("HTTP_PROXY").map(String::as_str), Some("http://127.0.0.1:52000"));
+        assert_eq!(env_ss.get("HTTPS_PROXY").map(String::as_str), Some("http://127.0.0.1:52000"));
+        assert_eq!(env_ss.get("https_proxy").map(String::as_str), Some("http://127.0.0.1:52000"));
+        assert_eq!(env_ss.get("ALL_PROXY").map(String::as_str), Some("http://127.0.0.1:52000"));
+        assert_eq!(env_ss.get("NO_PROXY").map(String::as_str), Some("localhost,127.0.0.1,::1"));
+        assert_eq!(env_ss.get("no_proxy").map(String::as_str), Some("localhost,127.0.0.1,::1"));
 
         rt.inject_proxy_env = false;
-        let env_no_proxy = build_env_map(&rt, "/tmp/ccduo/acc-1", Some(&proxy));
+        rt.inject_browser_env = false;
+        let env_no_proxy = build_env_map(&rt, "/tmp/ccduo/acc-1", Some(&proxy), Some(&launcher));
         assert!(!env_no_proxy.contains_key("HTTPS_PROXY"));
+        assert!(!env_no_proxy.contains_key("https_proxy"));
+        assert!(!env_no_proxy.contains_key("NO_PROXY"));
+        assert!(!env_no_proxy.contains_key("no_proxy"));
+        assert!(!env_no_proxy.contains_key("BROWSER"));
+    }
+
+    #[test]
+    fn detects_settings_browser_override() {
+        let root = temp_dir("browser-override");
+        let home = root.join("home");
+        let claude = home.join(".claude");
+        let instance = root.join("instances/acc-1");
+        fs::create_dir_all(&claude).unwrap();
+        fs::create_dir_all(&instance).unwrap();
+
+        assert_eq!(detect_settings_browser_override(&home, &instance), None);
+        fs::write(claude.join("settings.json"), r#"{"browser":"safari"}"#).unwrap();
+        assert_eq!(
+            detect_settings_browser_override(&home, &instance),
+            Some("safari".to_string())
+        );
+
+        fs::write(instance.join("settings.json"), r#"{"browser":"/usr/bin/firefox"}"#).unwrap();
+        assert_eq!(
+            detect_settings_browser_override(&home, &instance),
+            Some("/usr/bin/firefox".to_string())
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -625,6 +755,30 @@ mod tests {
 
         let detected = detect_claude_binary_with(None, None, Some(&appdata), true);
         assert_eq!(detected, clean_path_string(&cmd_path));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_instance_dir_unlinks_shared_assets_without_touching_home_claude() {
+        let root = temp_dir("remove-instance");
+        let home = root.join("home");
+        let data_dir = root.join("data");
+        let skills_src = home.join(".claude/skills");
+        fs::create_dir_all(&skills_src).unwrap();
+        let marker = skills_src.join("keep.md");
+        fs::write(&marker, "keep").unwrap();
+
+        let inst_dir = default_instance_dir(&data_dir, "acc-123");
+        prepare_instance_dir(&home, &inst_dir, WorkspaceLinkMode::SharedAssets, false).unwrap();
+        fs::write(inst_dir.join(".credentials.json"), "{}").unwrap();
+
+        assert!(remove_instance_dir(&data_dir, "default").is_err());
+        assert!(remove_instance_dir(&data_dir, "../escape").is_err());
+
+        remove_instance_dir(&data_dir, "acc-123").unwrap();
+        assert!(!inst_dir.exists());
+        assert!(marker.is_file(), "shared ~/.claude assets must stay intact");
 
         let _ = fs::remove_dir_all(&root);
     }

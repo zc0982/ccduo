@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, RefreshCw, Terminal, X } from "lucide-react";
 import { Badge, Button, Card, CardHeader, InlineNote, Segmented, Spinner } from "@/components/ui";
+import { isTauri } from "@/lib/api";
 import { cx } from "@/lib/cx";
+import { ENGINE_LABEL } from "@/lib/defaults";
 import type { Account, RuntimeLaunchInfo, ShellKind } from "@/lib/types";
 import styles from "./RuntimeCommandCard.module.css";
 
@@ -39,11 +41,13 @@ export function RuntimeCommandCard({
 }) {
   const [shell, setShell] = useState<ShellKind>(info?.defaultShell ?? "posix");
   const [copied, setCopied] = useState(false);
+  const [copiedBridge, setCopiedBridge] = useState(false);
 
   useEffect(() => {
     if (info?.defaultShell) setShell(info.defaultShell);
     setCopied(false);
-  }, [info]);
+    setCopiedBridge(false);
+  }, [info, account.id]);
 
   const command = !info
     ? ""
@@ -54,7 +58,7 @@ export function RuntimeCommandCard({
         : info.posixCommand;
 
   const copyCommand = async () => {
-    if (!command) return;
+    if (!command || loading) return;
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
@@ -63,6 +67,22 @@ export function RuntimeCommandCard({
       setCopied(false);
     }
   };
+
+  const copyBridgeUrl = async () => {
+    if (!info?.localSocks5Url) return;
+    try {
+      await navigator.clipboard.writeText(info.localSocks5Url);
+      setCopiedBridge(true);
+      setTimeout(() => setCopiedBridge(false), 1800);
+    } catch {
+      setCopiedBridge(false);
+    }
+  };
+
+  const boundBrowserLabel =
+    info?.browserApplied && info.boundBrowserName
+      ? `已绑定浏览器 · ${info.boundBrowserEngine ? ENGINE_LABEL[info.boundBrowserEngine] : ""} ${info.boundBrowserName}`.trim()
+      : null;
 
   return (
     <Card className={styles.card} aria-label="Provider 运行时命令">
@@ -82,9 +102,10 @@ export function RuntimeCommandCard({
           <div className={styles.headerActions}>
             {info && (
               <Badge tone={info.proxyApplied ? "success" : "neutral"}>
-                {info.proxyApplied ? "已注入账号代理" : "使用系统网络"}
+                {info.proxyApplied ? "已写入代理命令" : "使用系统网络"}
               </Badge>
             )}
+            {boundBrowserLabel && <Badge tone="accent">{boundBrowserLabel}</Badge>}
             <Button size="sm" variant="ghost" icon={<RefreshCw size={14} strokeWidth={2} />} loading={loading} onClick={onRefresh}>
               校验目录
             </Button>
@@ -99,26 +120,63 @@ export function RuntimeCommandCard({
 
       {loading && !info ? (
         <div className={styles.loading}>
-          <Spinner label="正在准备实例目录与工作区链接…" />
+          <Spinner label="正在准备实例目录、本地代理桥接与浏览器启动器…" />
         </div>
       ) : (
         info && (
           <>
             <div className={styles.toolbar}>
               <Segmented size="sm" options={SHELL_OPTIONS} value={shell} onChange={setShell} aria-label="命令格式" />
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
-                onClick={() => void copyCommand()}
-              >
-                {copied ? "已复制" : "复制启动命令"}
-              </Button>
+              <div className={styles.headerActions}>
+                {info.localSocks5Url && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={copiedBridge ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
+                    onClick={() => void copyBridgeUrl()}
+                    title="复制本地 SOCKS5 地址"
+                  >
+                    {copiedBridge ? "已复制本地 SOCKS5" : `复制 ${info.localSocks5Url}`}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={loading || !command}
+                  icon={copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
+                  onClick={() => void copyCommand()}
+                >
+                  {copied ? "已复制" : "复制启动命令"}
+                </Button>
+              </div>
             </div>
 
             <pre className={cx("mono", styles.commandBox)}>
               <code>{command}</code>
             </pre>
+
+            {info.localSocks5Url && (
+              <InlineNote size="micro" tone="muted">
+                SS 混合桥接已就绪{!isTauri ? "（预览模拟）" : ""}：本地 SOCKS5{" "}
+                <span className="mono">{info.localSocks5Url}</span>，CLI 通过同端口 HTTP CONNECT（
+                <span className="mono">{info.localHttpUrl ?? info.localSocks5Url.replace(/^socks5:\/\//, "http://")}</span>
+                ）出站。仅本机 127.0.0.1 可达；需保持 CCDuo 运行，重启 CCDuo 后请重新复制命令。
+              </InlineNote>
+            )}
+
+            {info.settingsBrowserOverride && (
+              <InlineNote size="micro" tone="danger">
+                检测到 settings.json 配置了 <span className="mono">"browser": "{info.settingsBrowserOverride}"</span>，其优先级高于环境变量 BROWSER，可能导致 Claude CLI 未按 CCDuo 绑定浏览器打开链接。
+              </InlineNote>
+            )}
+
+            {!info.browserApplied && (
+              <InlineNote size="micro" tone="muted">
+                {info.boundBrowserName
+                  ? "未开启「绑定专用浏览器」或本机未找到对应浏览器内核，Claude CLI 打开链接时将使用系统默认浏览器。"
+                  : "当前账号尚未关联专用浏览器窗口，Claude CLI 打开链接时将使用系统默认浏览器。"}
+              </InlineNote>
+            )}
 
             {info.linkOutcomes.length > 0 ? (
               <div className={styles.assets}>

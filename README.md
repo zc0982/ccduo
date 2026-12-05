@@ -29,6 +29,7 @@ src/
   components/layout/       AppShell · Sidebar · Page（顶栏 + 页头 + 页脚）
   features/accounts/       01 账号管理
   features/workspace/      01 工作区
+  features/windows/        03 浏览器窗口（首页 / 新建环境 / 环境设置 / 环境检测）
   features/add-account/    06 分步添加账号（关联窗口 → 确认 → 等待登录 / 打开失败）
   features/design-system/  00 品牌与界面组件（#/design 活体样张）
   lib/                     types（与 Rust 模型对齐）· api（Tauri invoke / 浏览器 mock）· store
@@ -45,6 +46,7 @@ docs/design-system.md   设计规范
 
 - `00 · 品牌与界面组件` → 令牌、组件底座、`#/design`
 - `01 · 账号与工作区` → `#/accounts`、`#/workspace`
+- `03 · 多浏览器窗口` → `#/windows`、`#/windows/new`、`#/windows/:id/settings`、`#/windows/:id/check`
 - `06 · 分步添加账号` → `#/accounts/new`（跟随系统 / 添加代理IP / 选择代理、确认、等待登录、打开失败）
 
-`02–05`（代理池、浏览器窗口、系统环境、网络环境）在侧栏中以占位页呈现。
+`02 / 04 / 05`（代理池、网络环境、系统环境）在侧栏中以占位页呈现。浏览器窗口完整规范见 `docs/spec/browser-windows.md`。

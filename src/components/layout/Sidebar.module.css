@@ -42,21 +42,36 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: var(--topbar-height);
-  padding: 0 8px 0 14px;
+  padding: 0 10px 0 14px;
   border-bottom: 1px solid var(--color-border);
 }
 
 .titlebarMacInset {
-  gap: 6px;
-  padding-left: 76px;
+  padding-left: 82px;
 }
 
-.compactBrand {
-  display: flex;
+.brandLink {
+  display: inline-flex;
   align-items: center;
+  height: 28px;
   min-width: 0;
+  padding: 0 4px;
+  border-radius: var(--radius-field);
+  color: var(--color-text);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.brandLink:hover {
+  background: var(--color-overlay-hover);
+}
+
+.brandLink:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
 }
 
 .dragSpacer {

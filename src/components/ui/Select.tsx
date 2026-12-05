@@ -47,6 +47,7 @@ export interface SelectProps {
   wrapperClassName?: string;
   "aria-label"?: string;
   "aria-labelledby"?: string;
+  "aria-describedby"?: string;
 }
 
 export function Select({
@@ -65,6 +66,7 @@ export function Select({
   wrapperClassName,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
 }: SelectProps) {
   const hasEmptyOption = useMemo(() => options.some((o) => o.value === ""), [options]);
 
@@ -103,6 +105,7 @@ export function Select({
         id={id}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         aria-invalid={invalid || undefined}
         className={cx(
           styles.trigger,
