@@ -560,9 +560,9 @@ mod tests {
         let root = temp_dir("prepare");
         let home = root.join("home");
         let claude = home.join(".claude");
-        let instance = root.join("data/instances/acc-1");
+        let instance = root.join("data").join("instances").join("acc-1");
 
-        fs::create_dir_all(claude.join("skills/my-skill")).unwrap();
+        fs::create_dir_all(claude.join("skills").join("my-skill")).unwrap();
         fs::create_dir_all(claude.join("plugins")).unwrap();
         fs::write(claude.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
         // Secrets/account files that must never be shared across instances
@@ -576,13 +576,16 @@ mod tests {
         let outcomes = prepare_instance_dir(&home, &instance, WorkspaceLinkMode::SharedAssets, false).unwrap();
 
         assert!(instance.join("skills").exists());
-        assert!(instance.join("skills/my-skill").exists());
+        assert!(instance.join("skills").join("my-skill").exists());
         assert!(instance.join("plugins").exists());
         assert!(!instance.join(".credentials.json").exists());
         assert!(!instance.join(".claude.json").exists());
         assert_eq!(fs::read_to_string(instance.join("settings.json")).unwrap(), r#"{"custom":true}"#);
 
         let status_of = |name: &str| outcomes.iter().find(|o| o.name == name).map(|o| o.status.as_str());
+        #[cfg(windows)]
+        assert!(matches!(status_of("skills"), Some("junction" | "linked")));
+        #[cfg(not(windows))]
         assert_eq!(status_of("skills"), Some("linked"));
         assert_eq!(status_of("settings.json"), Some("existing"));
         assert_eq!(status_of("commands"), Some("missingSource"));
@@ -748,9 +751,9 @@ mod tests {
     #[test]
     fn detect_claude_binary_with_finds_windows_npm_cmd() {
         let root = temp_dir("win-cli");
-        let appdata = root.join("AppData/Roaming");
+        let appdata = root.join("AppData").join("Roaming");
         fs::create_dir_all(appdata.join("npm")).unwrap();
-        let cmd_path = appdata.join("npm/claude.cmd");
+        let cmd_path = appdata.join("npm").join("claude.cmd");
         fs::write(&cmd_path, "@echo off").unwrap();
 
         let detected = detect_claude_binary_with(None, None, Some(&appdata), true);
@@ -764,7 +767,7 @@ mod tests {
         let root = temp_dir("remove-instance");
         let home = root.join("home");
         let data_dir = root.join("data");
-        let skills_src = home.join(".claude/skills");
+        let skills_src = home.join(".claude").join("skills");
         fs::create_dir_all(&skills_src).unwrap();
         let marker = skills_src.join("keep.md");
         fs::write(&marker, "keep").unwrap();

@@ -1111,6 +1111,7 @@ fn launcher_paths(data_dir: &Path, profile_key: &str) -> Result<(PathBuf, PathBu
     Ok((dir.join(format!("{key}.sh")), dir.join(format!("{key}.json"))))
 }
 
+#[cfg(unix)]
 fn posix_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
