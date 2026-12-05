@@ -61,8 +61,14 @@ export type AccountSource = "local" | "t3Code";
 export type WorkspaceLinkMode = "sharedAssets" | "isolated";
 export type ShellKind = "posix" | "powerShell" | "cmd";
 
+export type ConfigBindMode = "autoHostDefault" | "defaultUnset" | "explicitPath" | "unverifiedExternal";
+
 export interface Identity {
   label: string;
+  email?: string | null;
+  plan?: string | null;
+  authMethod?: string | null;
+  explicitDefaultSlot?: boolean;
 }
 
 export interface ProviderRuntime {
@@ -77,6 +83,7 @@ export interface ProviderRuntime {
   extraEnv: Record<string, string>;
   workspaceMode: WorkspaceLinkMode;
   externalConfig: boolean;
+  configBindMode?: ConfigBindMode | null;
 }
 
 export interface Account {
@@ -89,6 +96,7 @@ export interface Account {
   runtime?: ProviderRuntime | null;
   status: AccountStatus;
   createdAt: number;
+  loginRequestedAt?: number;
 }
 
 export interface AccountInput {
@@ -221,6 +229,7 @@ export interface T3DiscoveredInstance {
   binaryPath: string | null;
   checkedAt: string | null;
   alreadyImported: boolean;
+  hasExternalAuth?: boolean;
 }
 
 export interface AssetLinkOutcome {
@@ -246,6 +255,15 @@ export interface RuntimeLaunchInfo {
   boundBrowserEngine?: BrowserEngine | null;
   settingsBrowserOverride?: string | null;
   linkOutcomes: AssetLinkOutcome[];
+  updatedAccount?: Account | null;
+}
+
+export interface IdentityRefreshResult {
+  snapshot: AppSnapshot;
+  checked: number;
+  active: number;
+  unavailable: number;
+  unavailableReason: string | null;
 }
 
 export interface T3TypographySettings {

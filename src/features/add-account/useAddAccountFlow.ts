@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, errorMessage } from "@/lib/api";
 import { defaultBrowserProfile, defaultProviderRuntime, nextWindowName } from "@/lib/defaults";
 import { focusFirstInvalidControl } from "@/lib/keyboard";
 import { useAppData } from "@/lib/store";
-import type { ProviderRuntime, ProxyMode } from "@/lib/types";
+import type { Account, ProviderRuntime, ProxyMode } from "@/lib/types";
+import { createIdentityRefreshController, type IdentityRefreshControllerOptions } from "../accounts/accountRefresh";
 import {
   parseUrls,
   proxyDraftFromConfig,
@@ -23,7 +24,7 @@ export type WindowBindingMode = "existing" | "new";
 export function useAddAccountFlow() {
   const [searchParams] = useSearchParams();
   const editId = searchParams.get("accountId");
-  const { snapshot, windowStatuses, putAccount, refresh, refreshWindowStatuses } = useAppData();
+  const { snapshot, windowStatuses, putAccount, setSnapshot, refresh, refreshWindowStatuses } = useAppData();
   const proxies = snapshot?.proxies ?? [];
   const windows = snapshot?.windows ?? [];
   const accounts = snapshot?.accounts ?? [];
@@ -61,10 +62,47 @@ export function useAddAccountFlow() {
   });
   const [accountName, setAccountName] = useState(() => `新账号 ${(snapshot?.accounts.length ?? 0) + 1}`);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [fallbackAccount, setFallbackAccount] = useState<Account | null>(null);
   const [runtime, setRuntime] = useState<ProviderRuntime>(() => defaultProviderRuntime());
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [refreshingIdentity, setRefreshingIdentity] = useState(false);
+  const [identityStatusMessage, setIdentityStatusMessage] = useState<string | null>(null);
+  const waitingTargetId = accountId ?? editingAccount?.id ?? null;
+
+  const refreshOptionsRef = useRef<IdentityRefreshControllerOptions | null>(null);
+  refreshOptionsRef.current = {
+    run: () => api.refreshAccountsIdentity(),
+    onStart: ({ silent }) => {
+      if (!silent) {
+        setIdentityStatusMessage(null);
+      }
+    },
+    onBusyChange: setRefreshingIdentity,
+    onSuccess: (res, { silent }) => {
+      setSnapshot(res.snapshot);
+      if (!silent) {
+        const updated = waitingTargetId ? res.snapshot.accounts.find((a) => a.id === waitingTargetId) : null;
+        if (updated?.identity) {
+          setIdentityStatusMessage(`已同步登录身份：${updated.identity.label}`);
+        } else if (res.unavailable > 0 && res.unavailableReason) {
+          setIdentityStatusMessage(`未能验证本机 CLI 状态（${res.unavailableReason}）`);
+        } else {
+          setIdentityStatusMessage("暂未检测到本机 Claude CLI 登录态；网页端登录不影响本地 CLI 身份。");
+        }
+      }
+    },
+    onError: (error, { silent }) => {
+      if (!silent) {
+        setIdentityStatusMessage(`刷新失败：${errorMessage(error)}`);
+      }
+    },
+  };
+  const refreshControllerRef = useRef<ReturnType<typeof createIdentityRefreshController> | null>(null);
+  if (!refreshControllerRef.current) {
+    refreshControllerRef.current = createIdentityRefreshController(() => refreshOptionsRef.current!);
+  }
 
   const selectedWindow = useMemo(
     () => selectableWindows.find((w) => w.id === selectedWindowId) ?? null,
@@ -109,6 +147,7 @@ export function useAddAccountFlow() {
 
     if (editingAccount) {
       setAccountId(editingAccount.id);
+      setFallbackAccount(editingAccount);
       setAccountName(editingAccount.name);
       if (editingAccount.proxy) {
         setDraftProxy(proxyDraftFromConfig(editingAccount.proxy, proxies[0]?.id ?? ""));
@@ -176,7 +215,9 @@ export function useAddAccountFlow() {
       setSubmitting(true);
       setLaunchError(null);
       try {
-        putAccount(await api.launchBrowser(id));
+        const launched = await api.launchBrowser(id);
+        putAccount(launched);
+        setFallbackAccount(launched);
         void refreshWindowStatuses();
         setPhase("waiting");
       } catch (error) {
@@ -225,6 +266,7 @@ export function useAddAccountFlow() {
     try {
       const account = accountId ? await api.updateAccount(accountId, input) : await api.createAccount(input);
       putAccount(account);
+      setFallbackAccount(account);
       setAccountId(account.id);
       await refresh();
       await launch(account.id);
@@ -234,11 +276,26 @@ export function useAddAccountFlow() {
     }
   }, [accountId, accountName, draft, launch, putAccount, refresh, runtime, selectedWindow, windowBindingMode]);
 
+  const currentAccount = useMemo(() => {
+    const targetId = accountId ?? editingAccount?.id ?? null;
+    if (!targetId) return null;
+    return snapshot?.accounts.find((a) => a.id === targetId) ?? fallbackAccount ?? editingAccount;
+  }, [accountId, editingAccount, fallbackAccount, snapshot?.accounts]);
+
+  const refreshWaitingIdentity = useCallback(
+    (options?: { silent?: boolean }) => refreshControllerRef.current!.trigger(options),
+    [],
+  );
+
   return {
     phase,
     isEditing: Boolean(editingAccount),
     editingAccountId: editingAccount?.id ?? null,
     editingSource: editingAccount?.source ?? "local",
+    currentAccount,
+    refreshingIdentity,
+    identityStatusMessage,
+    refreshWaitingIdentity,
     windows,
     accounts,
     windowStatuses,

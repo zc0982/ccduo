@@ -79,6 +79,9 @@
   font-size: var(--text-headline);
   line-height: var(--leading-headline);
   font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .identityHint {
@@ -128,8 +131,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.scanButton {
+.sectionActions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 .actionError {

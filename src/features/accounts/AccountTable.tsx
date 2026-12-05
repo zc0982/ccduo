@@ -6,13 +6,27 @@ import type { Account, BrowserWindow, PoolProxy } from "@/lib/types";
 import { cx } from "@/lib/cx";
 import styles from "./AccountTable.module.css";
 
-function identityLabel(account: Account): string {
-  return account.identity ? `身份 · ${account.identity.label}` : account.status === "pendingLogin" ? "等待登录" : "空身份";
+export function identityLabel(account: Account): string {
+  if (!account.identity) {
+    if (account.runtime?.configBindMode === "unverifiedExternal") {
+      return "外部实例 · 无法自动验证";
+    }
+    return account.status === "pendingLogin" ? "等待登录" : "空身份";
+  }
+  const { label, plan } = account.identity;
+  if (plan && !label.includes(plan)) {
+    return `身份 · ${label} · ${plan}`;
+  }
+  return `身份 · ${label}`;
 }
 
 function runtimeScopeLabel(account: Account): string {
   const rt = account.runtime;
-  if (rt?.t3InstanceId) return `T3 · ${rt.t3InstanceId}`;
+  if (rt?.t3InstanceId) {
+    return rt.configBindMode === "unverifiedExternal" && !rt.configDir.trim()
+      ? `T3 · ${rt.t3InstanceId} · 未指定目录`
+      : `T3 · ${rt.t3InstanceId}`;
+  }
   if (account.id === "default" || rt?.externalConfig) return "本机 ~/.claude";
   if (rt?.workspaceMode === "isolated") return "独立凭据 · 完全隔离";
   return "独立凭据 · 共享工作区";

@@ -7,17 +7,25 @@ export function InlineNote({
   icon,
   tone = "muted",
   size = "small",
+  role,
+  ariaLive,
   children,
   className,
 }: {
   icon?: ReactNode;
   tone?: "muted" | "accent" | "danger" | "success";
   size?: "small" | "micro";
+  role?: "status" | "alert";
+  ariaLive?: "polite" | "assertive";
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <p className={cx(styles.note, styles[tone], styles[size], className)}>
+    <p
+      className={cx(styles.note, styles[tone], styles[size], className)}
+      role={role}
+      aria-live={ariaLive}
+    >
       {icon && <span className={styles.icon}>{icon}</span>}
       <span>{children}</span>
     </p>

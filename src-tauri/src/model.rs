@@ -138,9 +138,31 @@ pub enum AccountStatus {
     Active,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Identity {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit_default_slot: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConfigBindMode {
+    /// Built-in default account: probes unset CLAUDE_CONFIG_DIR first, then explicit ~/.claude.
+    AutoHostDefault,
+    /// Explicitly bound to the default unset CLAUDE_CONFIG_DIR slot (e.g. T3 primary instance without homePath).
+    DefaultUnset,
+    /// Explicitly bound to CLAUDE_CONFIG_DIR=<config_dir> (including explicit ~/.claude and isolated dirs).
+    ExplicitPath,
+    /// Imported external instance whose config dir cannot be safely confirmed; probe returns Unavailable.
+    UnverifiedExternal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -196,6 +218,8 @@ pub struct ProviderRuntime {
     pub workspace_mode: WorkspaceLinkMode,
     #[serde(default)]
     pub external_config: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_bind_mode: Option<ConfigBindMode>,
 }
 
 impl Default for ProviderRuntime {
@@ -212,6 +236,7 @@ impl Default for ProviderRuntime {
             extra_env: BTreeMap::new(),
             workspace_mode: WorkspaceLinkMode::SharedAssets,
             external_config: false,
+            config_bind_mode: None,
         }
     }
 }
@@ -230,6 +255,8 @@ pub struct Account {
     pub runtime: Option<ProviderRuntime>,
     pub status: AccountStatus,
     pub created_at: u64,
+    #[serde(default)]
+    pub login_requested_at: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -412,6 +439,8 @@ pub struct T3DiscoveredInstance {
     pub binary_path: Option<String>,
     pub checked_at: Option<String>,
     pub already_imported: bool,
+    #[serde(default)]
+    pub has_external_auth: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -441,6 +470,18 @@ pub struct RuntimeLaunchInfo {
     pub bound_browser_engine: Option<BrowserEngine>,
     pub settings_browser_override: Option<String>,
     pub link_outcomes: Vec<AssetLinkOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_account: Option<Account>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityRefreshResult {
+    pub snapshot: AppSnapshot,
+    pub checked: u32,
+    pub active: u32,
+    pub unavailable: u32,
+    pub unavailable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

@@ -8,9 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
+use crate::identity::{is_auth_env_key, AccountAuthProbe};
 use crate::model::{
     Account, AccountInput, AccountSource, AccountStatus, AppSnapshot, BrowserProfile, BrowserWindow,
-    BrowserWindowInput, Identity, IpVersion, PoolProxy, ProviderRuntime, ProxyConfig, ProxyMode,
+    BrowserWindowInput, ConfigBindMode, IpVersion, PoolProxy, ProviderRuntime, ProxyConfig, ProxyMode,
     ProxyProtocol, T3DiscoveredInstance, WindowExitCheck, WorkspaceLinkMode,
 };
 use crate::{runtime, ss_bridge};
@@ -45,6 +46,32 @@ pub fn default_seed_path(home: Option<&Path>) -> Option<PathBuf> {
 pub struct Store {
     path: PathBuf,
     data: AppSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountProbeStamp {
+    pub account_id: String,
+    pub source: AccountSource,
+    pub runtime: Option<ProviderRuntime>,
+    pub login_requested_at: u64,
+}
+
+impl AccountProbeStamp {
+    pub fn from_account(account: &Account) -> Self {
+        Self {
+            account_id: account.id.clone(),
+            source: account.source,
+            runtime: account.runtime.clone(),
+            login_requested_at: account.login_requested_at,
+        }
+    }
+
+    pub fn matches(&self, account: &Account) -> bool {
+        account.id == self.account_id
+            && account.source == self.source
+            && account.runtime == self.runtime
+            && account.login_requested_at == self.login_requested_at
+    }
 }
 
 impl Store {
@@ -153,6 +180,7 @@ impl Store {
                 runtime: None,
                 status: AccountStatus::Empty,
                 created_at: now_ms(),
+                login_requested_at: 0,
             }],
             current_account_id: DEFAULT_ACCOUNT_ID.into(),
             proxies: Vec::new(),
@@ -330,6 +358,7 @@ impl Store {
             runtime: Some(rt),
             status: AccountStatus::Empty,
             created_at: now_ms(),
+            login_requested_at: 0,
         };
 
         if existing_win_id.is_none() {
@@ -374,7 +403,7 @@ impl Store {
                 prev_rt.as_ref(),
                 source == AccountSource::T3Code,
             )),
-            None => prev_rt.or_else(|| {
+            None => prev_rt.clone().or_else(|| {
                 if id == DEFAULT_ACCOUNT_ID {
                     None
                 } else {
@@ -438,12 +467,18 @@ impl Store {
             (proxy, profile)
         };
 
+        let auth_target_changed = runtime_auth_changed(prev_rt.as_ref(), next_rt.as_ref());
+
         {
             let account = &mut self.data.accounts[idx];
             account.name = input.name.trim().to_string();
             account.proxy = Some(proxy);
             account.browser = Some(profile);
             account.runtime = next_rt;
+            if auth_target_changed {
+                account.identity = None;
+                account.status = AccountStatus::Empty;
+            }
         }
 
         let updated = self.data.accounts[idx].clone();
@@ -596,6 +631,7 @@ impl Store {
     pub fn ensure_runtime(&mut self, id: &str, home: &Path, data_dir: &Path) -> Result<ProviderRuntime, String> {
         let account = self.data.accounts.iter_mut().find(|a| a.id == id).ok_or("账号不存在")?;
         let mut changed = false;
+        let is_t3 = account.source == AccountSource::T3Code;
         let mut rt = match account.runtime.clone() {
             Some(existing) => existing,
             None => {
@@ -604,11 +640,13 @@ impl Store {
                     ProviderRuntime {
                         config_dir: runtime::clean_path_string(&home.join(".claude")),
                         external_config: true,
+                        config_bind_mode: Some(ConfigBindMode::AutoHostDefault),
                         ..ProviderRuntime::default()
                     }
                 } else {
                     ProviderRuntime {
                         config_dir: runtime::clean_path_string(&runtime::default_instance_dir(data_dir, id)),
+                        config_bind_mode: Some(ConfigBindMode::ExplicitPath),
                         ..ProviderRuntime::default()
                     }
                 }
@@ -616,12 +654,40 @@ impl Store {
         };
 
         if rt.config_dir.trim().is_empty() {
-            changed = true;
-            rt.config_dir = if id == DEFAULT_ACCOUNT_ID || rt.external_config {
-                runtime::clean_path_string(&home.join(".claude"))
+            if rt.config_bind_mode == Some(ConfigBindMode::UnverifiedExternal)
+                || (is_t3 && rt.t3_instance_id.as_deref() != Some("claudeAgent"))
+            {
+                if rt.config_bind_mode != Some(ConfigBindMode::UnverifiedExternal) {
+                    rt.config_bind_mode = Some(ConfigBindMode::UnverifiedExternal);
+                    changed = true;
+                }
+            } else if rt.config_bind_mode == Some(ConfigBindMode::DefaultUnset)
+                || (is_t3 && rt.t3_instance_id.as_deref() == Some("claudeAgent"))
+            {
+                changed = true;
+                rt.config_dir = runtime::clean_path_string(&home.join(".claude"));
+                rt.config_bind_mode = Some(ConfigBindMode::DefaultUnset);
+            } else if id == DEFAULT_ACCOUNT_ID {
+                changed = true;
+                rt.config_dir = runtime::clean_path_string(&home.join(".claude"));
+                rt.config_bind_mode = Some(ConfigBindMode::AutoHostDefault);
+            } else if rt.external_config {
+                if rt.config_bind_mode != Some(ConfigBindMode::UnverifiedExternal) {
+                    rt.config_bind_mode = Some(ConfigBindMode::UnverifiedExternal);
+                    changed = true;
+                }
             } else {
-                runtime::clean_path_string(&runtime::default_instance_dir(data_dir, id))
-            };
+                changed = true;
+                rt.config_dir = runtime::clean_path_string(&runtime::default_instance_dir(data_dir, id));
+                rt.config_bind_mode = Some(ConfigBindMode::ExplicitPath);
+            }
+        } else if rt.config_bind_mode.is_none() {
+            changed = true;
+            rt.config_bind_mode = Some(if id == DEFAULT_ACCOUNT_ID && runtime::is_host_default_claude_dir(&rt.config_dir, Some(home)) {
+                ConfigBindMode::AutoHostDefault
+            } else {
+                ConfigBindMode::ExplicitPath
+            });
         }
 
         if changed {
@@ -643,23 +709,32 @@ impl Store {
             if !imported.insert(inst.instance_id.clone()) {
                 continue;
             }
-            let ready = inst.status.as_deref() == Some("ready");
-            let config_dir = inst
+            let explicit_dir = inst
                 .config_dir
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    home.map(|h| runtime::clean_path_string(&h.join(".claude")))
-                        .unwrap_or_default()
-                });
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(runtime::clean_path_str);
+
+            let (config_dir, config_bind_mode) = if inst.has_external_auth {
+                (explicit_dir.unwrap_or_default(), ConfigBindMode::UnverifiedExternal)
+            } else {
+                match explicit_dir {
+                    Some(dir) => (dir, ConfigBindMode::ExplicitPath),
+                    None if inst.instance_id == "claudeAgent" => (
+                        home.map(|h| runtime::clean_path_string(&h.join(".claude")))
+                            .unwrap_or_default(),
+                        ConfigBindMode::DefaultUnset,
+                    ),
+                    None => (String::new(), ConfigBindMode::UnverifiedExternal),
+                }
+            };
 
             let account = Account {
                 id: new_id(),
                 name: inst.display_name.clone(),
                 source: AccountSource::T3Code,
-                identity: ready.then(|| Identity {
-                    label: format!("T3 · {}", inst.instance_id),
-                }),
+                identity: None,
                 proxy: Some(ProxyConfig {
                     mode: ProxyMode::System,
                     custom: None,
@@ -678,9 +753,11 @@ impl Store {
                     extra_env: BTreeMap::new(),
                     workspace_mode: WorkspaceLinkMode::SharedAssets,
                     external_config: true,
+                    config_bind_mode: Some(config_bind_mode),
                 }),
-                status: if ready { AccountStatus::Active } else { AccountStatus::Empty },
+                status: AccountStatus::Empty,
                 created_at: now_ms(),
+                login_requested_at: 0,
             };
             self.data.accounts.push(account);
             added = true;
@@ -739,12 +816,70 @@ impl Store {
 
     pub fn mark_login_requested(&mut self, id: &str) -> Result<Account, String> {
         let account = self.data.accounts.iter_mut().find(|a| a.id == id).ok_or("账号不存在")?;
+        account.login_requested_at = now_ms().max(account.login_requested_at + 1);
         if account.status != AccountStatus::Active {
             account.status = AccountStatus::PendingLogin;
         }
         let updated = account.clone();
         self.save()?;
         Ok(updated)
+    }
+
+    pub fn capture_probe_stamps(&self) -> Vec<(Account, AccountProbeStamp)> {
+        self.data
+            .accounts
+            .iter()
+            .map(|a| (a.clone(), AccountProbeStamp::from_account(a)))
+            .collect()
+    }
+
+    pub fn capture_one_probe_stamp(&self, id: &str) -> Result<(Account, AccountProbeStamp), String> {
+        let account = self.account(id)?;
+        Ok((account.clone(), AccountProbeStamp::from_account(account)))
+    }
+
+    /// Applies Claude CLI authentication probe results when the account's probe stamp still matches,
+    /// rolling back in-memory changes if persisting `state.json` fails.
+    pub fn apply_identity_probes(
+        &mut self,
+        results: &[(AccountProbeStamp, AccountAuthProbe)],
+    ) -> Result<bool, String> {
+        let prev_accounts = self.data.accounts.clone();
+        let mut changed = false;
+
+        for (stamp, probe) in results {
+            let Some(account) = self.data.accounts.iter_mut().find(|a| a.id == stamp.account_id) else {
+                continue;
+            };
+            if !stamp.matches(account) {
+                continue;
+            }
+            match probe {
+                AccountAuthProbe::LoggedIn { identity } => {
+                    if account.identity.as_ref() != Some(identity) || account.status != AccountStatus::Active {
+                        account.identity = Some(identity.clone());
+                        account.status = AccountStatus::Active;
+                        changed = true;
+                    }
+                }
+                AccountAuthProbe::NotLoggedIn => {
+                    if account.identity.is_some() || account.status == AccountStatus::Active {
+                        account.identity = None;
+                        account.status = AccountStatus::Empty;
+                        changed = true;
+                    }
+                }
+                AccountAuthProbe::Unavailable { .. } => {}
+            }
+        }
+
+        if changed {
+            if let Err(err) = self.save() {
+                self.data.accounts = prev_accounts;
+                return Err(err);
+            }
+        }
+        Ok(changed)
     }
 
     fn validate(&self, input: &AccountInput, editing: Option<&str>) -> Result<(), String> {
@@ -995,6 +1130,29 @@ fn new_window_id() -> String {
     format!("win-{:x}{:03x}", now_ms(), WIN_COUNTER.fetch_add(1, Ordering::Relaxed) & 0xfff)
 }
 
+fn runtime_auth_changed(prev: Option<&ProviderRuntime>, next: Option<&ProviderRuntime>) -> bool {
+    let extract = |rt: Option<&ProviderRuntime>| {
+        let Some(r) = rt else {
+            return (None, String::new(), String::new(), false, None, BTreeMap::new());
+        };
+        let auth_env: BTreeMap<String, String> = r
+            .extra_env
+            .iter()
+            .filter(|(k, _)| is_auth_env_key(k))
+            .map(|(k, v)| (k.trim().to_ascii_uppercase(), v.clone()))
+            .collect();
+        (
+            r.t3_instance_id.clone(),
+            runtime::clean_path_str(r.config_dir.trim()),
+            runtime::clean_path_str(r.binary_path.trim()),
+            r.external_config,
+            r.config_bind_mode,
+            auth_env,
+        )
+    };
+    extract(prev) != extract(next)
+}
+
 fn normalize_runtime(
     input: Option<ProviderRuntime>,
     id: &str,
@@ -1010,6 +1168,9 @@ fn normalize_runtime(
         rt.external_config = rt.external_config || p.external_config;
         if rt.config_dir.trim().is_empty() {
             rt.config_dir = p.config_dir.clone();
+        }
+        if rt.config_bind_mode.is_none() {
+            rt.config_bind_mode = p.config_bind_mode;
         }
     }
     if is_t3 {
@@ -1028,6 +1189,50 @@ fn normalize_runtime(
         let trimmed = e.trim().to_string();
         if trimmed.is_empty() { None } else { Some(trimmed) }
     });
+
+    let prev_dir = prev
+        .map(|p| runtime::clean_path_str(p.config_dir.trim()))
+        .unwrap_or_default();
+    let prev_bind_mode = prev.and_then(|p| p.config_bind_mode);
+    let added_auth_env = rt.extra_env.iter().any(|(k, v)| {
+        !v.trim().is_empty()
+            && is_auth_env_key(k)
+            && prev.is_none_or(|p| {
+                !p.extra_env
+                    .iter()
+                    .any(|(pk, pv)| pk.eq_ignore_ascii_case(k.trim()) && pv == v)
+            })
+    });
+
+    if prev_bind_mode == Some(ConfigBindMode::UnverifiedExternal) {
+        if !rt.config_dir.is_empty() && (prev_dir != rt.config_dir || added_auth_env) {
+            rt.config_bind_mode = Some(ConfigBindMode::ExplicitPath);
+        } else {
+            rt.config_bind_mode = Some(ConfigBindMode::UnverifiedExternal);
+        }
+    } else if !rt.config_dir.is_empty() {
+        if id != DEFAULT_ACCOUNT_ID {
+            if is_t3
+                || rt.config_bind_mode.is_none()
+                || (!prev_dir.is_empty() && prev_dir != rt.config_dir)
+                || prev_dir.is_empty()
+            {
+                rt.config_bind_mode = Some(ConfigBindMode::ExplicitPath);
+            }
+        } else if prev_dir != rt.config_dir && !prev_dir.is_empty() {
+            rt.config_bind_mode = Some(ConfigBindMode::ExplicitPath);
+        } else if rt.config_bind_mode.is_none() {
+            rt.config_bind_mode = Some(ConfigBindMode::AutoHostDefault);
+        }
+    } else if is_t3 {
+        rt.config_bind_mode = Some(if rt.t3_instance_id.as_deref() == Some("claudeAgent") {
+            ConfigBindMode::DefaultUnset
+        } else {
+            ConfigBindMode::UnverifiedExternal
+        });
+    } else if id == DEFAULT_ACCOUNT_ID {
+        rt.config_bind_mode = Some(ConfigBindMode::AutoHostDefault);
+    }
     rt
 }
 
@@ -1044,7 +1249,7 @@ fn new_id() -> String {
 mod tests {
     use super::*;
     use crate::model::{
-        BrowserEngine, BrowserOs, BrowserProfile, CustomProxy, GeoPrompt, IpChecker, MatchMode,
+        BrowserEngine, BrowserOs, BrowserProfile, CustomProxy, GeoPrompt, Identity, IpChecker, MatchMode,
     };
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -1131,13 +1336,15 @@ mod tests {
             binary_path: None,
             checked_at: None,
             already_imported: false,
+            has_external_auth: false,
         }];
 
         let snap1 = store.import_t3_instances(&discovered, Some(&home)).unwrap();
         assert_eq!(snap1.accounts.len(), 2);
         let imported = snap1.accounts.iter().find(|a| a.name == "Work Claude").unwrap();
         assert_eq!(imported.source, AccountSource::T3Code);
-        assert_eq!(imported.status, AccountStatus::Active);
+        assert_eq!(imported.status, AccountStatus::Empty);
+        assert!(imported.identity.is_none());
         assert!(imported.browser.is_none());
         assert_eq!(
             imported.runtime.as_ref().and_then(|r| r.t3_instance_id.as_deref()),
@@ -1623,6 +1830,198 @@ mod tests {
         let win = snap.windows.iter().find(|w| w.id == linked_win_id).unwrap();
         assert_eq!(win.account_id, None);
         assert_eq!(win.profile.name, "工作窗口");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t3_import_distinguishes_unverified_external_unset_default_and_explicit_path() {
+        let dir = temp_dir("t3-bind-modes");
+        let home = dir.join("home");
+        let mut store = Store::load(&dir);
+
+        let discovered = vec![
+            T3DiscoveredInstance {
+                instance_id: "claudeAgent".into(),
+                display_name: "默认 T3".into(),
+                enabled: true,
+                installed: true,
+                version: None,
+                status: Some("ready".into()),
+                default_model: None,
+                config_dir: None,
+                binary_path: None,
+                checked_at: None,
+                already_imported: false,
+                has_external_auth: false,
+            },
+            T3DiscoveredInstance {
+                instance_id: "claudeAgent_no_dir".into(),
+                display_name: "无目录 T3".into(),
+                enabled: true,
+                installed: true,
+                version: None,
+                status: Some("ready".into()),
+                default_model: None,
+                config_dir: None,
+                binary_path: None,
+                checked_at: None,
+                already_imported: false,
+                has_external_auth: false,
+            },
+            T3DiscoveredInstance {
+                instance_id: "claudeAgent_explicit_host".into(),
+                display_name: "显式宿主槽".into(),
+                enabled: true,
+                installed: true,
+                version: None,
+                status: Some("ready".into()),
+                default_model: None,
+                config_dir: Some(home.join(".claude").to_string_lossy().to_string()),
+                binary_path: None,
+                checked_at: None,
+                already_imported: false,
+                has_external_auth: false,
+            },
+            T3DiscoveredInstance {
+                instance_id: "claudeAgent_ext_auth".into(),
+                display_name: "外部认证 T3".into(),
+                enabled: true,
+                installed: true,
+                version: None,
+                status: Some("ready".into()),
+                default_model: None,
+                config_dir: Some(dir.join("t3-ext-dir").to_string_lossy().to_string()),
+                binary_path: None,
+                checked_at: None,
+                already_imported: false,
+                has_external_auth: true,
+            },
+        ];
+
+        let snap = store.import_t3_instances(&discovered, Some(&home)).unwrap();
+        for acc in snap.accounts.iter().filter(|a| a.source == AccountSource::T3Code) {
+            assert_eq!(acc.status, AccountStatus::Empty);
+            assert!(acc.identity.is_none());
+        }
+
+        let def = snap.accounts.iter().find(|a| a.name == "默认 T3").unwrap();
+        assert_eq!(def.runtime.as_ref().and_then(|r| r.config_bind_mode), Some(ConfigBindMode::DefaultUnset));
+
+        let unverified = snap.accounts.iter().find(|a| a.name == "无目录 T3").unwrap();
+        assert_eq!(unverified.runtime.as_ref().map(|r| r.config_dir.as_str()), Some(""));
+        assert_eq!(
+            unverified.runtime.as_ref().and_then(|r| r.config_bind_mode),
+            Some(ConfigBindMode::UnverifiedExternal)
+        );
+
+        let explicit = snap.accounts.iter().find(|a| a.name == "显式宿主槽").unwrap();
+        assert_eq!(explicit.runtime.as_ref().and_then(|r| r.config_bind_mode), Some(ConfigBindMode::ExplicitPath));
+
+        let ext_auth = snap.accounts.iter().find(|a| a.name == "外部认证 T3").unwrap();
+        assert_eq!(
+            ext_auth.runtime.as_ref().and_then(|r| r.config_bind_mode),
+            Some(ConfigBindMode::UnverifiedExternal)
+        );
+
+        // Editing only default_model on UnverifiedExternal must NOT promote it to ExplicitPath.
+        let mut keep_unverified = sample_input("外部认证 T3", "win-ext");
+        keep_unverified.runtime = Some(ProviderRuntime {
+            config_dir: ext_auth.runtime.as_ref().unwrap().config_dir.clone(),
+            default_model: "claude-sonnet-5-5".into(),
+            ..ProviderRuntime::default()
+        });
+        let kept = store.update_account(&ext_auth.id, keep_unverified, &dir).unwrap();
+        assert_eq!(
+            kept.runtime.as_ref().and_then(|r| r.config_bind_mode),
+            Some(ConfigBindMode::UnverifiedExternal)
+        );
+
+        // Changing config_dir upgrades UnverifiedExternal to ExplicitPath.
+        let mut upgrade_by_dir = sample_input("外部认证 T3", "win-ext");
+        upgrade_by_dir.runtime = Some(ProviderRuntime {
+            config_dir: dir.join("t3-ext-dir-new").to_string_lossy().to_string(),
+            ..ProviderRuntime::default()
+        });
+        let upgraded = store.update_account(&ext_auth.id, upgrade_by_dir, &dir).unwrap();
+        assert_eq!(
+            upgraded.runtime.as_ref().and_then(|r| r.config_bind_mode),
+            Some(ConfigBindMode::ExplicitPath)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_identity_probes_guards_aba_races_clears_on_dir_change_and_rolls_back_on_save_error() {
+        let dir = temp_dir("aba-rollback");
+        let mut store = Store::load(&dir);
+
+        // 1. Capture stamp before user initiates browser login (mark_login_requested bumps login_requested_at)
+        let (_, stale_stamp) = store.capture_one_probe_stamp(DEFAULT_ACCOUNT_ID).unwrap();
+        store.mark_login_requested(DEFAULT_ACCOUNT_ID).unwrap();
+        assert_eq!(store.account(DEFAULT_ACCOUNT_ID).unwrap().status, AccountStatus::PendingLogin);
+
+        let id_info = Identity {
+            label: "Alice · alice@example.com".into(),
+            email: Some("alice@example.com".into()),
+            plan: Some("Claude Pro".into()),
+            auth_method: Some("claude.ai".into()),
+            explicit_default_slot: false,
+        };
+        assert!(!store
+            .apply_identity_probes(&[(
+                stale_stamp,
+                AccountAuthProbe::LoggedIn {
+                    identity: id_info.clone(),
+                },
+            )])
+            .unwrap());
+        assert_eq!(store.account(DEFAULT_ACCOUNT_ID).unwrap().status, AccountStatus::PendingLogin);
+        assert!(store.account(DEFAULT_ACCOUNT_ID).unwrap().identity.is_none());
+
+        // 2. Fresh stamp applies cleanly
+        let (_, fresh_stamp) = store.capture_one_probe_stamp(DEFAULT_ACCOUNT_ID).unwrap();
+        assert!(store
+            .apply_identity_probes(&[(
+                fresh_stamp,
+                AccountAuthProbe::LoggedIn {
+                    identity: id_info.clone(),
+                },
+            )])
+            .unwrap());
+        assert_eq!(store.account(DEFAULT_ACCOUNT_ID).unwrap().status, AccountStatus::Active);
+
+        // 3. Updating runtime config_dir clears stale identity
+        let mut patch = sample_input("默认账号", "win-def");
+        patch.runtime = Some(ProviderRuntime {
+            config_dir: dir.join("other-claude").to_string_lossy().to_string(),
+            ..ProviderRuntime::default()
+        });
+        let updated = store.update_account(DEFAULT_ACCOUNT_ID, patch, &dir).unwrap();
+        assert_eq!(updated.status, AccountStatus::Empty);
+        assert!(updated.identity.is_none());
+
+        // 4. Save failure rolls back in-memory mutation so next probe retries cleanly
+        let (_, stamp_before_err) = store.capture_one_probe_stamp(DEFAULT_ACCOUNT_ID).unwrap();
+        fs::create_dir_all(dir.join("state.json.tmp")).unwrap();
+        let save_res = store.apply_identity_probes(&[(
+            stamp_before_err.clone(),
+            AccountAuthProbe::LoggedIn { identity: id_info.clone() },
+        )]);
+        assert!(save_res.is_err());
+        assert_eq!(store.account(DEFAULT_ACCOUNT_ID).unwrap().status, AccountStatus::Empty);
+        assert!(store.account(DEFAULT_ACCOUNT_ID).unwrap().identity.is_none());
+
+        // Remove blocker directory -> retry now succeeds and persists!
+        fs::remove_dir_all(dir.join("state.json.tmp")).unwrap();
+        assert!(store
+            .apply_identity_probes(&[(
+                stamp_before_err,
+                AccountAuthProbe::LoggedIn { identity: id_info },
+            )])
+            .unwrap());
+        assert_eq!(store.account(DEFAULT_ACCOUNT_ID).unwrap().status, AccountStatus::Active);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, CircleSlash, Folder, Plus, ScanSearch, ShieldCheck, Terminal, UserRound } from "lucide-react";
+import { Check, CircleSlash, Folder, Plus, RefreshCw, ScanSearch, ShieldCheck, Terminal, UserRound } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Page } from "@/components/layout/Page";
 import { Badge, Button, Card, Dialog, IconTile, InlineNote, Toggle } from "@/components/ui";
@@ -7,7 +7,17 @@ import { api, errorMessage, isTauri } from "@/lib/api";
 import { modelLabel } from "@/lib/defaults";
 import { proxyLabel } from "@/lib/proxy";
 import { useAppData } from "@/lib/store";
-import type { Account, RuntimeLaunchInfo, T3DetectionSummary, T3DiscoveredInstance } from "@/lib/types";
+import type { Account, T3DetectionSummary, T3DiscoveredInstance } from "@/lib/types";
+import {
+  createIdentityRefreshController,
+  createRuntimeSwitchController,
+  formatRefreshErrorNotice,
+  formatRefreshResultNotice,
+  type IdentityRefreshControllerOptions,
+  type RefreshNotice,
+  type RuntimeLaunchState,
+  type RuntimeSwitchControllerOptions,
+} from "./accountRefresh";
 import { AccountTable } from "./AccountTable";
 import { RuntimeCommandCard } from "./RuntimeCommandCard";
 import { T3ScanPanel } from "./T3ScanPanel";
@@ -18,6 +28,8 @@ export function AccountsPage() {
   const { snapshot, currentAccount, setSnapshot, putAccount, loadError, refresh } = useAppData();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [refreshingIdentity, setRefreshingIdentity] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<RefreshNotice | null>(null);
 
   const [detection, setDetection] = useState<T3DetectionSummary | null>(null);
   const [dismissedBanner, setDismissedBanner] = useState(false);
@@ -27,12 +39,51 @@ export function AccountsPage() {
   const [discovered, setDiscovered] = useState<T3DiscoveredInstance[]>([]);
   const [importing, setImporting] = useState(false);
 
-  const [runtimeTargetId, setRuntimeTargetId] = useState<string | null>(null);
-  const [runtimeInfo, setRuntimeInfo] = useState<RuntimeLaunchInfo | null>(null);
-  const [runtimeLoading, setRuntimeLoading] = useState(false);
-  const [runtimeError, setRuntimeError] = useState<string | null>(null);
-  const runtimeSeqRef = useRef(0);
-  const runtimeTargetIdRef = useRef<string | null>(null);
+  const [runtimeView, setRuntimeView] = useState<RuntimeLaunchState>({
+    targetId: null,
+    runtimeState: null,
+    loading: false,
+    error: null,
+  });
+
+  const refreshOptionsRef = useRef<IdentityRefreshControllerOptions | null>(null);
+  refreshOptionsRef.current = {
+    run: () => api.refreshAccountsIdentity(),
+    onStart: ({ silent }) => {
+      if (!silent) {
+        setActionError(null);
+        setRefreshNotice(null);
+      }
+    },
+    onBusyChange: setRefreshingIdentity,
+    onSuccess: (res, { silent }) => {
+      setSnapshot(res.snapshot);
+      if (!silent) {
+        setRefreshNotice(formatRefreshResultNotice(res));
+      }
+    },
+    onError: (error, { silent }) => {
+      if (!silent) {
+        setActionError(errorMessage(error));
+        setRefreshNotice(formatRefreshErrorNotice(error));
+      }
+    },
+  };
+  const refreshControllerRef = useRef<ReturnType<typeof createIdentityRefreshController> | null>(null);
+  if (!refreshControllerRef.current) {
+    refreshControllerRef.current = createIdentityRefreshController(() => refreshOptionsRef.current!);
+  }
+
+  const runtimeOptionsRef = useRef<RuntimeSwitchControllerOptions | null>(null);
+  runtimeOptionsRef.current = {
+    load: (accountId) => api.getRuntimeLaunchInfo(accountId),
+    onStateChange: setRuntimeView,
+    onAccountUpdated: putAccount,
+  };
+  const runtimeControllerRef = useRef<ReturnType<typeof createRuntimeSwitchController> | null>(null);
+  if (!runtimeControllerRef.current) {
+    runtimeControllerRef.current = createRuntimeSwitchController(() => runtimeOptionsRef.current!);
+  }
 
   const [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
   const [removeRuntimeData, setRemoveRuntimeData] = useState(false);
@@ -51,6 +102,29 @@ export function AccountsPage() {
     if (!snapshot) return;
     void refreshDetection();
   }, [snapshot?.accounts.length, refreshDetection]);
+
+  const refreshIdentity = useCallback(
+    (options?: { silent?: boolean }) => refreshControllerRef.current!.trigger(options),
+    [],
+  );
+
+  const hasSnapshot = Boolean(snapshot);
+  useEffect(() => {
+    if (!hasSnapshot) return;
+    refreshControllerRef.current?.seedLastRefresh();
+    const handleFocus = () => void refreshIdentity({ silent: true });
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshIdentity({ silent: true });
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [hasSnapshot, refreshIdentity]);
 
   const runScan = useCallback(async () => {
     setScanLoading(true);
@@ -87,39 +161,13 @@ export function AccountsPage() {
     }
   };
 
-  const loadRuntimeInfo = useCallback(async (accountId: string) => {
-    const seq = ++runtimeSeqRef.current;
-    runtimeTargetIdRef.current = accountId;
-    setRuntimeTargetId(accountId);
-    setRuntimeInfo(null);
-    setRuntimeLoading(true);
-    setRuntimeError(null);
-    try {
-      const info = await api.getRuntimeLaunchInfo(accountId);
-      if (seq !== runtimeSeqRef.current || runtimeTargetIdRef.current !== accountId) return;
-      setRuntimeInfo(info);
-    } catch (error) {
-      if (seq !== runtimeSeqRef.current || runtimeTargetIdRef.current !== accountId) return;
-      setRuntimeError(errorMessage(error));
-      setRuntimeInfo(null);
-    } finally {
-      if (seq === runtimeSeqRef.current && runtimeTargetIdRef.current === accountId) {
-        setRuntimeLoading(false);
-      }
-    }
-  }, []);
+  const loadRuntimeInfo = useCallback(
+    (accountId: string) => runtimeControllerRef.current!.select(accountId),
+    [],
+  );
 
   const inspectRuntime = (account: Account) => {
-    if (runtimeTargetId === account.id) {
-      runtimeSeqRef.current += 1;
-      runtimeTargetIdRef.current = null;
-      setRuntimeTargetId(null);
-      setRuntimeInfo(null);
-      setRuntimeError(null);
-      setRuntimeLoading(false);
-      return;
-    }
-    void loadRuntimeInfo(account.id);
+    void runtimeControllerRef.current?.toggle(account.id);
   };
 
   const switchTo = async (id: string) => {
@@ -149,14 +197,7 @@ export function AccountsPage() {
     try {
       const next = await api.deleteAccount(target.id, canRemoveRuntime && removeRuntimeData);
       setSnapshot(next);
-      if (runtimeTargetIdRef.current === target.id) {
-        runtimeSeqRef.current += 1;
-        runtimeTargetIdRef.current = null;
-        setRuntimeTargetId(null);
-        setRuntimeInfo(null);
-        setRuntimeError(null);
-        setRuntimeLoading(false);
-      }
+      runtimeControllerRef.current?.clearIfTarget(target.id);
       setDeleteTarget(null);
       void refreshDetection();
     } catch (error) {
@@ -185,7 +226,7 @@ export function AccountsPage() {
   };
 
   const accounts = snapshot?.accounts ?? [];
-  const runtimeTarget = accounts.find((a) => a.id === runtimeTargetId) ?? null;
+  const runtimeTarget = accounts.find((a) => a.id === runtimeView.targetId) ?? null;
   const deleteLinkedWindow = deleteTarget
     ? (snapshot?.windows ?? []).find((w) => w.accountId === deleteTarget.id) ?? null
     : null;
@@ -261,6 +302,7 @@ export function AccountsPage() {
           <div className={styles.eyebrowRow}>
             <p className={styles.eyebrow}>当前账号 · {currentAccount?.name ?? "—"}</p>
             <Badge tone="accent">当前使用</Badge>
+            {currentAccount?.identity?.plan && <Badge tone="success">{currentAccount.identity.plan}</Badge>}
             {currentAccount?.source === "t3Code" && <Badge tone="neutral">T3 Code</Badge>}
           </div>
           <p className={styles.identityName}>{currentAccount?.identity?.label ?? "空身份"}</p>
@@ -268,9 +310,11 @@ export function AccountsPage() {
             <span>
               {currentAccount?.identity
                 ? `已关联 Claude 身份 · 代理：${proxyLabel(currentAccount.proxy, snapshot?.proxies ?? [])}`
-                : currentAccount?.status === "pendingLogin"
-                  ? "等待在关联浏览器中完成 Claude 登录"
-                  : "尚未关联 Claude 身份，新的账号从空身份开始"}
+                : currentAccount?.runtime?.configBindMode === "unverifiedExternal"
+                  ? "此外部实例未指定配置目录，暂无法自动核验登录状态"
+                  : currentAccount?.status === "pendingLogin"
+                    ? "等待在关联浏览器中完成 Claude 登录"
+                    : "尚未检测到 Claude 登录身份，可在终端登录 Claude Code 或关联浏览器窗口"}
             </span>
             {currentAccount && (
               <>
@@ -300,18 +344,38 @@ export function AccountsPage() {
       <div className={styles.sectionHead}>
         <h2 className={styles.sectionTitle}>我的账号</h2>
         <span className={styles.count}>{accounts.length} 个账号</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<ScanSearch size={14} strokeWidth={2} />}
-          onClick={openScan}
-          className={styles.scanButton}
-        >
-          扫描 T3 实例
-        </Button>
+        <div className={styles.sectionActions}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw size={14} strokeWidth={2} aria-hidden />}
+            loading={refreshingIdentity}
+            onClick={() => void refreshIdentity()}
+          >
+            刷新状态
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<ScanSearch size={14} strokeWidth={2} aria-hidden />}
+            onClick={openScan}
+          >
+            扫描 T3 实例
+          </Button>
+        </div>
       </div>
-      {actionError && (
-        <InlineNote tone="danger" className={styles.actionError}>
+      {refreshNotice && (
+        <InlineNote
+          tone={refreshNotice.tone}
+          role={refreshNotice.tone === "danger" ? "alert" : "status"}
+          ariaLive={refreshNotice.tone === "danger" ? "assertive" : "polite"}
+          className={styles.actionError}
+        >
+          {refreshNotice.text}
+        </InlineNote>
+      )}
+      {actionError && !refreshNotice && (
+        <InlineNote tone="danger" role="alert" ariaLive="assertive" className={styles.actionError}>
           {actionError}
         </InlineNote>
       )}
@@ -321,7 +385,7 @@ export function AccountsPage() {
         proxies={snapshot?.proxies ?? []}
         currentId={snapshot?.currentAccountId ?? ""}
         busyId={busyId}
-        activeRuntimeId={runtimeTargetId}
+        activeRuntimeId={runtimeView.targetId}
         loading={!snapshot && !loadError}
         onSwitch={(id) => void switchTo(id)}
         onDelete={requestDelete}
@@ -333,18 +397,11 @@ export function AccountsPage() {
       {runtimeTarget && (
         <RuntimeCommandCard
           account={runtimeTarget}
-          info={runtimeInfo}
-          loading={runtimeLoading}
-          error={runtimeError}
+          info={runtimeView.runtimeState?.accountId === runtimeTarget.id ? runtimeView.runtimeState.info : null}
+          loading={runtimeView.loading}
+          error={runtimeView.error}
           onRefresh={() => void loadRuntimeInfo(runtimeTarget.id)}
-          onClose={() => {
-            runtimeSeqRef.current += 1;
-            runtimeTargetIdRef.current = null;
-            setRuntimeTargetId(null);
-            setRuntimeInfo(null);
-            setRuntimeError(null);
-            setRuntimeLoading(false);
-          }}
+          onClose={() => runtimeControllerRef.current?.close()}
         />
       )}
 
