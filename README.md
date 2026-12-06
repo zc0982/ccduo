@@ -7,13 +7,15 @@ Claude Code 的使用搭档：每个账号独立身份与浏览器窗口，工�
 ## 开发
 
 ```bash
-pnpm install
+pnpm install      # 可选：dev / tauri / build / test / typecheck 启动前会自动校验并同步依赖
 pnpm dev          # 浏览器预览（http://localhost:1420），使用内置演示数据，无需 Rust
 pnpm tauri dev    # 桌面应用（需要 Rust 工具链）
 pnpm test         # 单元测试（代理串识别等）
 pnpm typecheck
 pnpm tauri build  # 打包
 ```
+
+`pnpm-lock.yaml` 更新或新建 worktree 后，直接运行 `pnpm tauri dev` / `pnpm dev` 等命令会自动检测 `node_modules` 漂移并执行 `pnpm install --frozen-lockfile`（如需临时跳过检测，可设置 `CCDUO_SKIP_DEPS_CHECK=1`）。
 
 首次运行桌面端前安装 Rust：`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`。
 

@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
-    "tauri": "tauri",
-    "test": "vitest run"
+    "deps:ensure": "node scripts/ensure-deps.mjs",
+    "dev": "node scripts/ensure-deps.mjs && vite",
+    "build": "node scripts/ensure-deps.mjs && tsc -b && vite build",
+    "preview": "node scripts/ensure-deps.mjs && vite preview",
+    "typecheck": "node scripts/ensure-deps.mjs && tsc -b --noEmit",
+    "tauri": "node scripts/ensure-deps.mjs && tauri",
+    "test": "node scripts/ensure-deps.mjs && vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
